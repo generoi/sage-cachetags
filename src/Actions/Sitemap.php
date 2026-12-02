@@ -101,7 +101,10 @@ class Sitemap implements Action
 
     public function saveSitemapCacheTags(): void
     {
-        if (! get_query_var('sitemap')) {
+        // A request that ends during early load (before wp() sets up the main
+        // query) still runs shutdown, and get_query_var() fatals without one.
+        global $wp_query;
+        if (! $wp_query instanceof \WP_Query || ! get_query_var('sitemap')) {
             return;
         }
 

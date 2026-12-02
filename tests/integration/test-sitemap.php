@@ -115,4 +115,18 @@ class TestSitemap extends RestTestCase
     {
         $this->assertSame([], $this->sitemapTags(['pagename' => 'about']));
     }
+
+    /** A request that ends before wp() set up the main query still runs shutdown. */
+    public function test_shutdown_before_the_main_query_does_nothing(): void
+    {
+        global $wp_query;
+        $saved = $wp_query;
+        $wp_query = null;
+        try {
+            (new Sitemap($this->cacheTags))->saveSitemapCacheTags();
+            $this->addToAssertionCount(1);
+        } finally {
+            $wp_query = $saved;
+        }
+    }
 }
