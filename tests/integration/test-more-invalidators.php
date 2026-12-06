@@ -1,5 +1,6 @@
 <?php
 
+use Genero\Sage\CacheTags\Contracts\ClearsStoreFirst;
 use Genero\Sage\CacheTags\Invalidators\DebugCacheInvalidator;
 use Genero\Sage\CacheTags\Invalidators\WpRocketCacheInvalidator;
 
@@ -47,6 +48,7 @@ class TestMoreInvalidators extends WP_UnitTestCase
     {
         $this->assertTrue((new WpRocketCacheInvalidator)->flush());
         $this->assertTrue($GLOBALS['__rocket_domain']);
+        $this->assertInstanceOf(ClearsStoreFirst::class, new WpRocketCacheInvalidator);
     }
 
     public function test_debug_invalidator_always_succeeds(): void

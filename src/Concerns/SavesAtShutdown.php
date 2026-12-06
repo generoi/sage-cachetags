@@ -23,17 +23,23 @@ trait SavesAtShutdown
         if (! Util::isCacheableRequest()) {
             // As Bootstrap::saveCacheTags(): make the veto actionable for page
             // caches, which would otherwise keep a response nothing can purge.
-            if (! defined('DONOTCACHEPAGE')) {
-                define('DONOTCACHEPAGE', true);
-            }
+            $this->preventPageCaching();
 
             return;
         }
         // do_feed() wp_die()s an unknown ?feed= with a 404 without set_404().
-        if (is_404() || http_response_code() >= 400 || Util::isUnstoredQueryVariant()) {
+        if (is_404() || http_response_code() >= 400) {
             return;
         }
+        if (Util::isUnstoredQueryVariant() || ! $this->cacheTags->save(Util::currentUrl())) {
+            $this->preventPageCaching();
+        }
+    }
 
-        $this->cacheTags->save(Util::currentUrl());
+    protected function preventPageCaching(): void
+    {
+        if (! defined('DONOTCACHEPAGE')) {
+            define('DONOTCACHEPAGE', true);
+        }
     }
 }

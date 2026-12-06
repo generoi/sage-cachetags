@@ -2,12 +2,12 @@
 
 namespace Genero\Sage\CacheTags\Invalidators;
 
-use Genero\Sage\CacheTags\Contracts\Invalidator;
+use Genero\Sage\CacheTags\Contracts\ClearsStoreFirst;
 
 /**
  * @see https://docs.wp-rocket.me/article/1801-how-to-programmatically-clear-the-cache-and-optimizations
  */
-class WpRocketCacheInvalidator implements Invalidator
+class WpRocketCacheInvalidator implements ClearsStoreFirst
 {
     /**
      * @param  string[]  $urls

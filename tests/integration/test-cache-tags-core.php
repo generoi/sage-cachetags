@@ -2,9 +2,11 @@
 
 use Genero\Sage\CacheTags\CacheTags;
 use Genero\Sage\CacheTags\Contracts\Action;
+use Genero\Sage\CacheTags\Contracts\ClearsStoreFirst;
 use Genero\Sage\CacheTags\Contracts\Invalidator;
 use Genero\Sage\CacheTags\Contracts\SoftInvalidator;
 use Genero\Sage\CacheTags\Contracts\Store;
+use Genero\Sage\CacheTags\Invalidators\WarmInvalidator;
 
 class RecordingStore implements Store
 {
@@ -13,6 +15,8 @@ class RecordingStore implements Store
     public array $cleared = [];
 
     public bool $flushed = false;
+
+    public bool $saveResult = true;
 
     public bool $clearResult = true;
 
@@ -24,7 +28,7 @@ class RecordingStore implements Store
     {
         $this->saved[] = [$url, $tags];
 
-        return true;
+        return $this->saveResult;
     }
 
     public function get(array $tags): array
@@ -254,12 +258,173 @@ class TestCacheTagsCore extends WP_UnitTestCase
         $cacheTags = $this->make($store, []);
 
         $cacheTags->add(['post:1']);
-        $cacheTags->save('https://example.com/page/');
+        $this->assertTrue($cacheTags->save('https://example.com/page/'));
         $this->assertSame('https://example.com/page/', $store->saved[0][0] ?? null);
 
         $store->saved = [];
-        $cacheTags->save(admin_url('edit.php'));
+        $this->assertFalse($cacheTags->save(admin_url('edit.php')));
         $this->assertEmpty($store->saved, 'admin urls are not stored');
+
+        $store->saveResult = false;
+        $this->assertFalse($cacheTags->save('https://example.com/failed/'), 'store failure is returned to the caller');
+    }
+
+    public function test_clears_store_first_invalidator_clears_before_invalidating_so_concurrent_saves_survive(): void
+    {
+        $events = [];
+        $store = new class($events) extends RecordingStore
+        {
+            public function __construct(private array &$events) {}
+
+            public function clear(array $urls, array $tags): bool
+            {
+                $this->events[] = 'store:clear';
+
+                return parent::clear($urls, $tags);
+            }
+
+            public function save(array $tags, string $url): bool
+            {
+                $this->events[] = 'store:save';
+
+                return parent::save($tags, $url);
+            }
+        };
+        $store->urlsFor = ['https://example.com/a/'];
+
+        $invalidator = new class($events, $store) extends RecordingInvalidator implements ClearsStoreFirst
+        {
+            public function __construct(private array &$events, private RecordingStore $store) {}
+
+            public function clear(array $urls, array $tags): bool
+            {
+                $this->events[] = 'invalidator:clear';
+                // Simulate a concurrent visitor re-rendering /a/ mid-purge.
+                $this->store->save(['post:1'], 'https://example.com/a/');
+
+                return parent::clear($urls, $tags);
+            }
+        };
+
+        $cacheTags = $this->make($store, [$invalidator]);
+        $cacheTags->clear(['post:1']);
+
+        $this->assertTrue($cacheTags->purgeQueued());
+        $this->assertSame(['store:clear', 'invalidator:clear', 'store:save'], $events, 'store cleared before invalidation so the concurrent save is not wiped');
+        $this->assertCount(1, $store->cleared, 'store is not cleared a second time after invalidation');
+    }
+
+    public function test_clears_store_first_still_runs_invalidators_when_store_clear_fails(): void
+    {
+        $store = new RecordingStore;
+        $store->urlsFor = ['https://example.com/a/'];
+        $store->clearResult = false;
+        $invalidator = new class extends RecordingInvalidator implements ClearsStoreFirst {};
+        $cacheTags = $this->make($store, [$invalidator]);
+
+        $cacheTags->clear(['post:1']);
+
+        $this->assertFalse($cacheTags->purgeQueued());
+        $this->assertCount(1, $invalidator->clearedWith, 'stale cache files are still evicted even if store clear fails');
+    }
+
+    public function test_clears_store_first_paired_with_remote_invalidator_keeps_invalidator_first_ordering(): void
+    {
+        $store = new RecordingStore;
+        $store->urlsFor = ['https://example.com/a/'];
+        $local = new class extends RecordingInvalidator implements ClearsStoreFirst {};
+        $remote = new RecordingInvalidator;
+        $remote->clearResult = false;
+        $cacheTags = $this->make($store, [$local, $remote]);
+
+        $cacheTags->clear(['post:1']);
+
+        $this->assertFalse($cacheTags->purgeQueued());
+        $this->assertEmpty($store->cleared, 'store stays intact when a remote invalidator fails');
+    }
+
+    public function test_clears_store_first_paired_with_warmer_clears_first_on_purge_but_not_flush(): void
+    {
+        $events = [];
+        $store = new class($events) extends RecordingStore
+        {
+            public function __construct(private array &$events) {}
+
+            public function clear(array $urls, array $tags): bool
+            {
+                $this->events[] = 'store:clear';
+
+                return parent::clear($urls, $tags);
+            }
+
+            public function flush(): bool
+            {
+                $this->events[] = 'store:flush';
+
+                return parent::flush();
+            }
+        };
+        $store->urlsFor = ['https://example.com/a/'];
+
+        $local = new class($events) extends RecordingInvalidator implements ClearsStoreFirst
+        {
+            public function __construct(private array &$events) {}
+
+            public function clear(array $urls, array $tags): bool
+            {
+                $this->events[] = 'local:clear';
+
+                return parent::clear($urls, $tags);
+            }
+
+            public function flush(): bool
+            {
+                $this->events[] = 'local:flush';
+
+                return parent::flush();
+            }
+        };
+
+        $cacheTags = $this->make($store, [$local, new WarmInvalidator]);
+        $cacheTags->clear(['post:1']);
+        $this->assertTrue($cacheTags->purgeQueued());
+        $this->assertSame(['store:clear', 'local:clear'], $events);
+
+        $events = [];
+        $this->assertTrue($cacheTags->flush());
+        $this->assertSame(['local:flush', 'store:flush'], $events, 'flush keeps store intact until WarmInvalidator can read it');
+    }
+
+    public function test_clears_store_first_flushes_store_before_invalidator(): void
+    {
+        $events = [];
+        $store = new class($events) extends RecordingStore
+        {
+            public function __construct(private array &$events) {}
+
+            public function flush(): bool
+            {
+                $this->events[] = 'store:flush';
+
+                return parent::flush();
+            }
+        };
+        $local = new class($events) extends RecordingInvalidator implements ClearsStoreFirst
+        {
+            public function __construct(private array &$events) {}
+
+            public function flush(): bool
+            {
+                $this->events[] = 'local:flush';
+
+                return parent::flush();
+            }
+        };
+
+        $cacheTags = $this->make($store, [$local]);
+
+        $this->assertTrue($cacheTags->flush());
+        $this->assertSame(['store:flush', 'local:flush'], $events);
     }
 
     // Regression for the herrfors alert-banner bug: unpublishing several posts

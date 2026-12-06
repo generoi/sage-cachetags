@@ -225,6 +225,75 @@ class TestBootstrap extends WP_UnitTestCase
         $this->assertTrue(defined('DONOTCACHEPAGE'), 'page caches get an actionable bypass signal');
     }
 
+    public function test_save_cache_tags_signals_do_not_cache_for_unstored_query_variants(): void
+    {
+        add_filter('cachetags/store-query-string', '__return_false');
+        $bootstrap = new class extends Bootstrap
+        {
+            public bool $prevented = false;
+
+            protected function preventPageCaching(): void
+            {
+                $this->prevented = true;
+            }
+        };
+        $cacheTags = $bootstrap->store(TransientStore::class)->actions([])->disable()->bootstrap();
+        $this->go_to(home_url('/?s=shoes'));
+        $cacheTags->add('stored-search');
+
+        $bootstrap->saveCacheTags();
+
+        $this->assertTrue($bootstrap->prevented, 'unstored query variants must not be cached by a page cache');
+        $this->assertEmpty($cacheTags->store->get(['stored-search']));
+    }
+
+    public function test_save_cache_tags_signals_do_not_cache_when_store_save_fails(): void
+    {
+        $failingStore = new class extends TransientStore
+        {
+            public function save(array $tags, string $url): bool
+            {
+                return false;
+            }
+        };
+        $bootstrap = new class extends Bootstrap
+        {
+            public bool $prevented = false;
+
+            protected function preventPageCaching(): void
+            {
+                $this->prevented = true;
+            }
+        };
+        $cacheTags = $bootstrap->store($failingStore)->actions([])->disable()->bootstrap();
+        $this->go_to(home_url('/'));
+        $cacheTags->add('failed-save');
+
+        $bootstrap->saveCacheTags();
+
+        $this->assertTrue($bootstrap->prevented, 'a page whose tags failed to save must not be cached');
+    }
+
+    public function test_save_cache_tags_does_not_prevent_caching_when_save_succeeds(): void
+    {
+        $bootstrap = new class extends Bootstrap
+        {
+            public bool $prevented = false;
+
+            protected function preventPageCaching(): void
+            {
+                $this->prevented = true;
+            }
+        };
+        $cacheTags = $bootstrap->store(TransientStore::class)->actions([])->disable()->bootstrap();
+        $this->go_to(home_url('/'));
+        $cacheTags->add('saved-ok');
+
+        $bootstrap->saveCacheTags();
+
+        $this->assertFalse($bootstrap->prevented, 'a normally saved page stays cacheable');
+    }
+
     public function test_rest_url_keeps_registered_and_response_params_and_drops_the_rest(): void
     {
         $bootstrap = new Bootstrap;

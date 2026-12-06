@@ -88,4 +88,55 @@ class TestShutdownSave extends WP_UnitTestCase
 
         $this->assertEmpty($this->cacheTags->store->get(['stored-error']));
     }
+
+    public function test_an_unstored_query_variant_prevents_page_caching(): void
+    {
+        add_filter('cachetags/store-query-string', '__return_false');
+        $this->go_to(home_url('/?feed=rss2&s=shoes'));
+        $this->cacheTags->add('stored-search-feed');
+
+        $feed = new class($this->cacheTags) extends Feed
+        {
+            public bool $prevented = false;
+
+            protected function preventPageCaching(): void
+            {
+                $this->prevented = true;
+            }
+        };
+
+        $feed->saveFeedCacheTags();
+
+        $this->assertTrue($feed->prevented, 'unstored query variants must not be cached');
+        $this->assertEmpty($this->cacheTags->store->get(['stored-search-feed']));
+    }
+
+    public function test_a_failed_store_save_prevents_page_caching(): void
+    {
+        $failingStore = new class extends TransientStore
+        {
+            public function save(array $tags, string $url): bool
+            {
+                return false;
+            }
+        };
+        $this->instanceProp()->setValue(null, null);
+        $cacheTags = (new Bootstrap)->store($failingStore)->actions([])->disable()->bootstrap();
+        $this->go_to(home_url('/?feed=rss2'));
+        $cacheTags->add('failed-feed');
+
+        $feed = new class($cacheTags) extends Feed
+        {
+            public bool $prevented = false;
+
+            protected function preventPageCaching(): void
+            {
+                $this->prevented = true;
+            }
+        };
+
+        $feed->saveFeedCacheTags();
+
+        $this->assertTrue($feed->prevented, 'a feed whose tags failed to save must not be cached');
+    }
 }

@@ -389,22 +389,38 @@ class Bootstrap
 
     public function saveCacheTags(): void
     {
-        if (Util::isCacheableRequest()) {
-            // WordPress sends no-store on a 404, so no URL-based purge has anything
-            // to clear, and every path a scanner probes would otherwise leave rows.
-            // The tag header stays, for a tag-based edge that holds 404s anyway.
-            // Nor is a search, filter or sort whose query string the stored URL
-            // would drop (see Util::isUnstoredQueryVariant); its header stays too.
-            if (! is_404() && ! Util::isUnstoredQueryVariant()) {
-                $this->cacheTags->save(Util::currentUrl());
-            }
-        } elseif (! defined('DONOTCACHEPAGE')) {
+        if (! Util::isCacheableRequest()) {
             // Make the non-cacheable verdict (preview, logged-in, forms, cart,
             // …) actionable: page caches (WP Super Cache, Batcache, the theme
             // cache-control providers) honour DONOTCACHEPAGE. Edge caches key on
             // Cache-Control sent earlier, so their bypass must come from the
             // theme/VCL consulting Util::isCacheableRequest().
-            define('DONOTCACHEPAGE', true);
+            $this->preventPageCaching();
+
+            return;
+        }
+
+        // WordPress sends no-store on a 404, so no URL-based purge has anything
+        // to clear, and every path a scanner probes would otherwise leave rows.
+        // The tag header stays, for a tag-based edge that holds 404s anyway.
+        if (is_404()) {
+            return;
+        }
+
+        // A search, filter or sort whose query string the stored URL would drop
+        // (see Util::isUnstoredQueryVariant) gets no store row, so keep page
+        // caches off it too — otherwise a page cache could store it without
+        // tags. Its header stays.
+        if (Util::isUnstoredQueryVariant()) {
+            $this->preventPageCaching();
+
+            return;
+        }
+
+        // If the store write failed (e.g. after deadlock retries), keep page
+        // caches from storing a copy that has no rows and can never be purged.
+        if (! $this->cacheTags->save(Util::currentUrl())) {
+            $this->preventPageCaching();
         }
     }
 
@@ -419,10 +435,20 @@ class Bootstrap
             return;
         }
 
+        $this->preventPageCaching();
+        nocache_headers();
+    }
+
+    /**
+     * Signal page caches not to store this response. Isolated as a seam so
+     * tests can assert bypasses without PHP's immutable constant leaking across
+     * test methods.
+     */
+    protected function preventPageCaching(): void
+    {
         if (! defined('DONOTCACHEPAGE')) {
             define('DONOTCACHEPAGE', true);
         }
-        nocache_headers();
     }
 
     public function saveCacheTagsRest($response, $server, WP_REST_Request $request)

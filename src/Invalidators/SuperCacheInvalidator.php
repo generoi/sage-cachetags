@@ -2,9 +2,9 @@
 
 namespace Genero\Sage\CacheTags\Invalidators;
 
-use Genero\Sage\CacheTags\Contracts\Invalidator;
+use Genero\Sage\CacheTags\Contracts\ClearsStoreFirst;
 
-class SuperCacheInvalidator implements Invalidator
+class SuperCacheInvalidator implements ClearsStoreFirst
 {
     /**
      * @param  string[]  $urls
