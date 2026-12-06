@@ -1,5 +1,6 @@
 <?php
 
+use Genero\Sage\CacheTags\Contracts\ClearsStoreFirst;
 use Genero\Sage\CacheTags\Invalidators\SiteGroundCacheInvalidator;
 use Genero\Sage\CacheTags\Invalidators\SuperCacheInvalidator;
 
@@ -84,5 +85,10 @@ class TestInvalidators extends WP_UnitTestCase
         // purge and leave the rows in the store.
         $this->assertTrue((new SuperCacheInvalidator)->clear(['/a/', '/?s=x'], ['post:1']));
         $this->assertSame(['/a/'], $GLOBALS['__wpsc_url_calls']);
+    }
+
+    public function test_supercache_clears_store_before_invalidating(): void
+    {
+        $this->assertInstanceOf(ClearsStoreFirst::class, new SuperCacheInvalidator);
     }
 }

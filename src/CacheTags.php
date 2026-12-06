@@ -3,10 +3,13 @@
 namespace Genero\Sage\CacheTags;
 
 use Genero\Sage\CacheTags\Contracts\Action;
+use Genero\Sage\CacheTags\Contracts\ClearsStoreFirst;
 use Genero\Sage\CacheTags\Contracts\Invalidator;
 use Genero\Sage\CacheTags\Contracts\PrunableStore;
 use Genero\Sage\CacheTags\Contracts\SoftInvalidator;
 use Genero\Sage\CacheTags\Contracts\Store;
+use Genero\Sage\CacheTags\Invalidators\DebugCacheInvalidator;
+use Genero\Sage\CacheTags\Invalidators\WarmInvalidator;
 use WP_Term;
 
 class CacheTags
@@ -274,19 +277,19 @@ class CacheTags
     /**
      * Save current accumulated tags for current page url.
      */
-    public function save(string $url): void
+    public function save(string $url): bool
     {
         if (is_admin()) {
-            return;
+            return false;
         }
 
         // Avoid cluttering if there's admin-like urls
         $adminUrl = admin_url();
         if ($adminUrl && str_starts_with($url, $adminUrl)) {
-            return;
+            return false;
         }
 
-        $this->store->save($this->get(), $url);
+        return $this->store->save($this->get(), $url);
     }
 
     /**
@@ -330,6 +333,17 @@ class CacheTags
         // storage disabled, a deferred clear ran). URL-based invalidators given
         // an empty URL list simply no-op.
 
+        $clearStoreFirst = $this->shouldClearStoreFirst();
+        $storeCleared = true;
+
+        if ($clearStoreFirst) {
+            // Local file-cache invalidators delete URLs in a loop; clearing the
+            // store first ensures a concurrent render of an already-deleted URL
+            // keeps its freshly inserted rows instead of having them wiped when
+            // the bulk purge finishes.
+            $storeCleared = $this->store->clear($urls, $tags);
+        }
+
         // Run all invalidators but keep track if something failed.
         $result = array_reduce(
             $this->invalidators,
@@ -337,7 +351,9 @@ class CacheTags
             true
         );
 
-        if ($result) {
+        if ($clearStoreFirst) {
+            $result = $result && $storeCleared;
+        } elseif ($result) {
             // Clear tag caches only if the invalidators succeeded.
             $result = $this->store->clear($urls, $tags);
         }
@@ -356,6 +372,13 @@ class CacheTags
      */
     public function flush(bool $hard = false): bool
     {
+        $clearStoreFirst = $this->shouldClearStoreFirst(forFlush: true);
+        $storeFlushed = true;
+
+        if ($clearStoreFirst) {
+            $storeFlushed = $this->store->flush();
+        }
+
         // Run all invalidators but keep track if something failed.
         $result = array_reduce(
             $this->invalidators,
@@ -363,7 +386,9 @@ class CacheTags
             true
         );
 
-        if ($result) {
+        if ($clearStoreFirst) {
+            $result = $result && $storeFlushed;
+        } elseif ($result) {
             // Flush the tag caches only if invalidators succeeded.
             $result = $this->store->flush();
         }
@@ -373,6 +398,37 @@ class CacheTags
         }
 
         return $result;
+    }
+
+    /**
+     * Whether the store should be cleared before invalidators run. True when at
+     * least one invalidator opts into ClearsStoreFirst and no other invalidator
+     * needs the store kept intact (e.g. a remote invalidator that may fail, or
+     * WarmInvalidator during flush() which reads store->urls()).
+     */
+    protected function shouldClearStoreFirst(bool $forFlush = false): bool
+    {
+        $hasClearFirst = false;
+
+        foreach ($this->invalidators as $invalidator) {
+            if ($invalidator instanceof ClearsStoreFirst) {
+                $hasClearFirst = true;
+
+                continue;
+            }
+
+            if ($invalidator instanceof DebugCacheInvalidator) {
+                continue;
+            }
+
+            if (! $forFlush && $invalidator instanceof WarmInvalidator) {
+                continue;
+            }
+
+            return false;
+        }
+
+        return $hasClearFirst;
     }
 
     /**

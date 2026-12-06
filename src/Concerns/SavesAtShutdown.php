@@ -30,10 +30,13 @@ trait SavesAtShutdown
             return;
         }
         // do_feed() wp_die()s an unknown ?feed= with a 404 without set_404().
-        if (is_404() || http_response_code() >= 400 || Util::isUnstoredQueryVariant()) {
+        if (is_404() || http_response_code() >= 400) {
             return;
         }
-
-        $this->cacheTags->save(Util::currentUrl());
+        if (Util::isUnstoredQueryVariant() || ! $this->cacheTags->save(Util::currentUrl())) {
+            if (! defined('DONOTCACHEPAGE')) {
+                define('DONOTCACHEPAGE', true);
+            }
+        }
     }
 }
