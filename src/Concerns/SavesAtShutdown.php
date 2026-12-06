@@ -23,9 +23,7 @@ trait SavesAtShutdown
         if (! Util::isCacheableRequest()) {
             // As Bootstrap::saveCacheTags(): make the veto actionable for page
             // caches, which would otherwise keep a response nothing can purge.
-            if (! defined('DONOTCACHEPAGE')) {
-                define('DONOTCACHEPAGE', true);
-            }
+            $this->preventPageCaching();
 
             return;
         }
@@ -34,9 +32,14 @@ trait SavesAtShutdown
             return;
         }
         if (Util::isUnstoredQueryVariant() || ! $this->cacheTags->save(Util::currentUrl())) {
-            if (! defined('DONOTCACHEPAGE')) {
-                define('DONOTCACHEPAGE', true);
-            }
+            $this->preventPageCaching();
+        }
+    }
+
+    protected function preventPageCaching(): void
+    {
+        if (! defined('DONOTCACHEPAGE')) {
+            define('DONOTCACHEPAGE', true);
         }
     }
 }
