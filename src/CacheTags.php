@@ -276,8 +276,13 @@ class CacheTags
 
     /**
      * Save current accumulated tags for current page url.
+     *
+     * Return type is intentionally untyped (documented via PHPDoc) so 3.x
+     * subclasses declaring `: void` stay compatible.
+     *
+     * @return bool
      */
-    public function save(string $url): bool
+    public function save(string $url)
     {
         if (is_admin()) {
             return false;
