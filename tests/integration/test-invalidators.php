@@ -23,8 +23,9 @@ if (! function_exists('wpsc_delete_url_cache')) {
     }
 }
 if (! function_exists('wpsc_delete_files')) {
-    function wpsc_delete_files($dir)
+    function wpsc_delete_files($dir, $delete = true)
     {
+        $GLOBALS['__wpsc_delete_files_calls'][] = [$dir, $delete];
         $GLOBALS['__wpsc_flush'] = true;
 
         return true;
@@ -33,7 +34,7 @@ if (! function_exists('wpsc_delete_files')) {
 if (! function_exists('get_supercache_dir')) {
     function get_supercache_dir()
     {
-        return '/tmp/supercache';
+        return $GLOBALS['__wpsc_supercache_dir'] ?? '/tmp/supercache';
     }
 }
 
@@ -48,7 +49,10 @@ class TestInvalidators extends WP_UnitTestCase
         parent::set_up();
         $GLOBALS['__sg_calls'] = [];
         $GLOBALS['__wpsc_url_calls'] = [];
+        $GLOBALS['__wpsc_delete_files_calls'] = [];
+        $GLOBALS['__wpsc_supercache_dir'] = '/tmp/supercache';
         $GLOBALS['__wpsc_flush'] = false;
+        unset($GLOBALS['cache_rebuild_files']);
     }
 
     public function test_siteground_purges_each_url_under_the_threshold(): void
@@ -90,5 +94,49 @@ class TestInvalidators extends WP_UnitTestCase
     public function test_supercache_clears_store_before_invalidating(): void
     {
         $this->assertInstanceOf(ClearsStoreFirst::class, new SuperCacheInvalidator);
+    }
+
+    public function test_supercache_force_deletes_remaining_files_when_rebuild_files_is_off(): void
+    {
+        $base = sys_get_temp_dir().'/wpsc-test-'.uniqid();
+        $urlDir = $base.'/sv/recept/fresh-recipe/';
+        mkdir($urlDir, 0777, true);
+        $GLOBALS['__wpsc_supercache_dir'] = $base;
+        $GLOBALS['cache_rebuild_files'] = 0;
+
+        try {
+            $url = rtrim((string) get_option('home'), '/').'/sv/recept/fresh-recipe/';
+            $this->assertTrue((new SuperCacheInvalidator)->clear([$url], ['post:1']));
+
+            $this->assertSame([$url], $GLOBALS['__wpsc_url_calls']);
+            $this->assertSame([[$urlDir, true]], $GLOBALS['__wpsc_delete_files_calls']);
+        } finally {
+            @rmdir($urlDir);
+            @rmdir($base.'/sv/recept');
+            @rmdir($base.'/sv');
+            @rmdir($base);
+        }
+    }
+
+    public function test_supercache_does_not_force_delete_when_rebuild_files_is_enabled(): void
+    {
+        $base = sys_get_temp_dir().'/wpsc-test-'.uniqid();
+        $urlDir = $base.'/sv/recept/fresh-recipe/';
+        mkdir($urlDir, 0777, true);
+        $GLOBALS['__wpsc_supercache_dir'] = $base;
+        $GLOBALS['cache_rebuild_files'] = 1;
+
+        try {
+            $url = rtrim((string) get_option('home'), '/').'/sv/recept/fresh-recipe/';
+            $this->assertTrue((new SuperCacheInvalidator)->clear([$url], ['post:1']));
+
+            $this->assertSame([$url], $GLOBALS['__wpsc_url_calls']);
+            $this->assertSame([], $GLOBALS['__wpsc_delete_files_calls']);
+        } finally {
+            @rmdir($urlDir);
+            @rmdir($base.'/sv/recept');
+            @rmdir($base.'/sv');
+            @rmdir($base);
+        }
     }
 }
