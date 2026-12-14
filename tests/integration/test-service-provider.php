@@ -1,5 +1,6 @@
 <?php
 
+use Genero\Sage\CacheTags\Bootstrap;
 use Genero\Sage\CacheTags\CacheTags;
 use Genero\Sage\CacheTags\CacheTagsServiceProvider;
 use Genero\Sage\CacheTags\Invalidators\DebugCacheInvalidator;
@@ -57,5 +58,53 @@ class TestServiceProvider extends WP_UnitTestCase
         $this->assertInstanceOf(CacheTags::class, $cacheTags);
         $this->assertInstanceOf(TransientStore::class, $cacheTags->store);
         $this->assertCount(1, $cacheTags->invalidators);
+    }
+
+    public function test_register_reuses_existing_instance_without_registering_duplicate_shutdown_hook(): void
+    {
+        $standalone = (new Bootstrap)
+            ->store(TransientStore::class)
+            ->invalidators([DebugCacheInvalidator::class])
+            ->actions([])
+            ->autoDetectActions(false)
+            ->baseTag(null)
+            ->pruneOlderThan(null);
+        $existing = $standalone->bootstrap();
+
+        $beforeCount = $this->countShutdownPurgeCallbacks();
+
+        $app = new Container;
+        $app->instance('config', new Repository([]));
+
+        (new CacheTagsServiceProvider($app))->register();
+
+        try {
+            $resolved = $app->make(CacheTags::class);
+            $this->assertSame($existing, $resolved);
+            $this->assertSame($beforeCount, $this->countShutdownPurgeCallbacks());
+        } finally {
+            remove_action('template_redirect', [$standalone, 'preventCachingUnstorableUrl']);
+            remove_action('wp_footer', [$standalone, 'saveCacheTags']);
+            remove_filter('rest_post_dispatch', [$standalone, 'saveCacheTagsRest'], 10);
+            remove_action('shutdown', [$standalone, 'purgeCacheTags']);
+            remove_action('admin_init', [$standalone, 'upgradeTable']);
+        }
+    }
+
+    private function countShutdownPurgeCallbacks(): int
+    {
+        global $wp_filter;
+
+        $count = 0;
+        foreach ($wp_filter['shutdown']->callbacks ?? [] as $callbacks) {
+            foreach ($callbacks as $callback) {
+                $fn = $callback['function'] ?? null;
+                if (is_array($fn) && ($fn[0] ?? null) instanceof Bootstrap && ($fn[1] ?? null) === 'purgeCacheTags') {
+                    $count++;
+                }
+            }
+        }
+
+        return $count;
     }
 }

@@ -186,9 +186,18 @@ class Bootstrap
 
     /**
      * Bootstrap CacheTags and return the instance.
+     *
+     * Idempotent once CacheTags has been initialized: a second bootstrap call
+     * (e.g. Acorn auto-discovering CacheTagsServiceProvider after a mu-plugin
+     * already bootstrapped CacheTags) returns the existing instance without
+     * re-binding actions or registering duplicate WordPress hooks.
      */
     public function bootstrap(): CacheTags
     {
+        if (($existing = CacheTags::getInstance()) !== null) {
+            return $this->cacheTags = $existing;
+        }
+
         Warmer::$skip = $this->warmSkip;
         $store = $this->resolve($this->store, Store::class);
 
