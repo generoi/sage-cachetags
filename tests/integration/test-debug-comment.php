@@ -28,4 +28,24 @@ class TestDebugComment extends WP_UnitTestCase
         $this->assertStringContainsString('Hello World', $output, 'post tag is labelled with its title');
         $this->assertStringContainsString('News', $output, 'term tag is labelled with its name');
     }
+
+    public function test_does_not_name_posts_a_visitor_cannot_view(): void
+    {
+        $cacheTags = CacheTags::getInstance();
+        $ref = new ReflectionProperty($cacheTags, 'cacheTags');
+        $ref->setAccessible(true);
+        $ref->setValue($cacheTags, []);
+
+        $draftId = self::factory()->post->create(['post_title' => 'Unreleased Product', 'post_status' => 'draft']);
+        $privateId = self::factory()->post->create(['post_title' => 'Internal Memo', 'post_status' => 'private']);
+        $cacheTags->add(["post:{$draftId}", "post:{$privateId}"]);
+
+        ob_start();
+        (new DebugComment($cacheTags))->printCacheTagsDebug();
+        $output = ob_get_clean();
+
+        $this->assertStringContainsString("[post:{$draftId}]", $output, 'the tag itself is still listed');
+        $this->assertStringNotContainsString('Unreleased Product', $output);
+        $this->assertStringNotContainsString('Internal Memo', $output);
+    }
 }

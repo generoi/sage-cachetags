@@ -42,7 +42,10 @@ class DebugComment implements Action
                             ? sprintf('[%s] %s', $tag, esc_html($comment->comment_author))
                             : sprintf('[%s]', $tag);
                     case 'post':
-                        return sprintf('[%s] %s (%s)', $tag, esc_html(get_post($id)?->post_title ?: $parsed->id), esc_html(get_post_type($id) ?: ''));
+                        // The comment ships to every visitor: name only posts they could view.
+                        return \is_post_publicly_viewable($id)
+                            ? sprintf('[%s] %s (%s)', $tag, esc_html(get_post($id)?->post_title ?: $parsed->id), esc_html(get_post_type($id) ?: ''))
+                            : sprintf('[%s]', $tag);
                     default:
                         return sprintf('[%s]', $tag);
                 }
