@@ -547,6 +547,38 @@ add_filter('cachetags/options', fn (array $options) => [...$options, 'my_option'
 Options not bound to a specific block are usually better handled with a full
 cache flush than by tagging every page that might render them.
 
+### Site-wide settings (`SiteSettings`)
+
+On hosts without their own admin-save clears — notably WP Super Cache with
+`$cache_max_time = 0` — enable the opt-in `SiteSettings` action to clear the
+base tag (`page`) whenever an admin saves site-wide configuration:
+
+```php
+use Genero\Sage\CacheTags\Actions\Core;
+use Genero\Sage\CacheTags\Actions\SiteSettings;
+
+return [
+    'action' => [
+        Core::class,
+        SiteSettings::class,
+    ],
+];
+```
+
+It clears the configured base tag on Customizer saves (`customize_save_after`),
+core site options (`blogname`, `blogdescription`, `site_icon`, `date_format`,
+`time_format`, `WPLANG`, `show_on_front`, `page_on_front`, `page_for_posts`,
+`posts_per_page`, `permalink_structure`, `category_base`, `tag_base`,
+`sidebars_widgets` and `widget_*`), ACF options pages (`acf/options_page/save`
+and `acf/save_post` on `options` / `options_*`), theme switches, and plugin
+activation/deactivation. Arbitrary background `update_option` writes (cron,
+transients) are ignored, and `nav_menu_locations` stays on Core/Polylang's
+granular menu purges. Add custom site-wide options with:
+
+```php
+add_filter('cachetags/site-settings-options', fn (array $options) => [...$options, 'gtag_id']);
+```
+
 ### Zero-config auto-tagging
 
 For themes that render content through custom `WP_Query` loops (related posts,

@@ -25,6 +25,11 @@ class BaseTag implements Action
 {
     public function __construct(protected CacheTags $cacheTags, protected string $tag = 'page') {}
 
+    public function tag(): string
+    {
+        return $this->tag;
+    }
+
     public function bind(): void
     {
         \add_action('template_redirect', [$this, 'addBaseTag']);

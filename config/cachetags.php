@@ -87,5 +87,12 @@ return [
         // no per-user markup server-side and the edge stops bypassing their
         // login cookie. Cart/checkout/account still bypass.
         // \Genero\Sage\CacheTags\Actions\CacheCustomers::class,
+
+        // Clear the base tag when site-wide WordPress settings change
+        // (Customizer, core options, widgets, ACF options pages, theme switches
+        // and plugin toggles). Useful on never-expire page caches (e.g. WP Super
+        // Cache with $cache_max_time = 0) where nothing else clears on settings
+        // saves; on Kinsta, kinsta-mu-plugins already handles most of these.
+        // \Genero\Sage\CacheTags\Actions\SiteSettings::class,
     ],
 ];
