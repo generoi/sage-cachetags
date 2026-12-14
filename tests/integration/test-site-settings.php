@@ -9,20 +9,32 @@ use Genero\Sage\CacheTags\Tests\RestTestCase;
  */
 class TestSiteSettings extends RestTestCase
 {
+    private array $originalActions = [];
+
     public function set_up(): void
     {
         parent::set_up();
 
-        // The suite bootstraps with the base tag disabled; bind BaseTag and
-        // SiteSettings here so SiteSettings resolves the base tag dynamically.
-        if (! $this->cacheTags->hasAction(BaseTag::class)) {
-            $this->cacheTags->bindAction(new BaseTag($this->cacheTags, 'page'));
-        }
-        if (! $this->cacheTags->hasAction(SiteSettings::class)) {
-            $this->cacheTags->bindAction(new SiteSettings($this->cacheTags));
-        }
+        // Snapshot actions so BaseTag/SiteSettings don't leak into other test
+        // classes, and re-bind hooks on every test (WP_UnitTestCase restores
+        // $wp_filter in tear_down).
+        $ref = new ReflectionProperty($this->cacheTags, 'actions');
+        $ref->setAccessible(true);
+        $this->originalActions = $ref->getValue($this->cacheTags);
+
+        $this->cacheTags->bindAction(new BaseTag($this->cacheTags, 'page'));
+        $this->cacheTags->bindAction(new SiteSettings($this->cacheTags));
 
         $this->resetCacheTags();
+    }
+
+    public function tear_down(): void
+    {
+        $ref = new ReflectionProperty($this->cacheTags, 'actions');
+        $ref->setAccessible(true);
+        $ref->setValue($this->cacheTags, $this->originalActions);
+
+        parent::tear_down();
     }
 
     public function test_customizer_save_clears_base_tag(): void
@@ -109,15 +121,10 @@ class TestSiteSettings extends RestTestCase
         // When no BaseTag action is bound and no explicit tag is given, no-op.
         $actionsRef = new ReflectionProperty($this->cacheTags, 'actions');
         $actionsRef->setAccessible(true);
-        $original = $actionsRef->getValue($this->cacheTags);
+        $actionsRef->setValue($this->cacheTags, []);
 
-        try {
-            $actionsRef->setValue($this->cacheTags, []);
-            $this->resetCacheTags();
-            (new SiteSettings($this->cacheTags))->clearBaseTag();
-            $this->assertSame([], $this->queuedPurgeTags());
-        } finally {
-            $actionsRef->setValue($this->cacheTags, $original);
-        }
+        $this->resetCacheTags();
+        (new SiteSettings($this->cacheTags))->clearBaseTag();
+        $this->assertSame([], $this->queuedPurgeTags());
     }
 }
