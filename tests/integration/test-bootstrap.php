@@ -529,4 +529,39 @@ class TestBootstrap extends WP_UnitTestCase
         $this->assertTrue($cacheTags->hasAction(Polylang::class));
         $this->assertFalse($cacheTags->hasAction(Gravityform::class), 'Gravity Forms is not loaded in the test env');
     }
+
+    public function test_second_bootstrap_is_a_noop_and_does_not_duplicate_hooks(): void
+    {
+        $first = (new Bootstrap)
+            ->store(TransientStore::class)
+            ->actions([Core::class])
+            ->autoDetectActions(false)
+            ->baseTag(null)
+            ->pruneOlderThan(null);
+        $firstInstance = $first->bootstrap();
+
+        $second = (new Bootstrap)
+            ->store(TransientStore::class)
+            ->actions([Core::class])
+            ->autoDetectActions(false)
+            ->baseTag('page')
+            ->pruneOlderThan('30d');
+        $secondInstance = $second->bootstrap();
+
+        try {
+            $this->assertSame($firstInstance, $secondInstance);
+            $this->assertNotFalse(has_action('shutdown', [$first, 'purgeCacheTags']));
+            $this->assertFalse(has_action('shutdown', [$second, 'purgeCacheTags']));
+            $this->assertFalse(has_action('wp_footer', [$second, 'saveCacheTags']));
+            $this->assertFalse(has_filter('rest_post_dispatch', [$second, 'saveCacheTagsRest']));
+            $this->assertFalse($firstInstance->hasAction(BaseTag::class));
+            $this->assertFalse($firstInstance->hasAction(PruneStore::class));
+        } finally {
+            remove_action('template_redirect', [$first, 'preventCachingUnstorableUrl']);
+            remove_action('wp_footer', [$first, 'saveCacheTags']);
+            remove_filter('rest_post_dispatch', [$first, 'saveCacheTagsRest'], 10);
+            remove_action('shutdown', [$first, 'purgeCacheTags']);
+            remove_action('admin_init', [$first, 'upgradeTable']);
+        }
+    }
 }

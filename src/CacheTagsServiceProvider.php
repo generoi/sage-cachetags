@@ -20,7 +20,7 @@ class CacheTagsServiceProvider extends ServiceProvider
 
     public function register(): void
     {
-        $this->app->singleton(CacheTags::class, fn () => $this->createBootstrap()->bootstrap());
+        $this->app->singleton(CacheTags::class, fn () => CacheTags::getInstance() ?? $this->createBootstrap()->bootstrap());
     }
 
     public function boot(): void
