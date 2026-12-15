@@ -15,8 +15,12 @@ trait CreatesDatabaseTable
      *    large stores. Built with raw SQL: dbDelta can't create an AUTO_INCREMENT
      *    primary key.
      * 4: added KEY created_at for indexed prune() garbage collection.
+     * 5: widened `url` to varchar(2048) with a stored generated `url_hash`
+     *    binary(16) column (`UNHEX(MD5(url))`) so long/percent-encoded URLs are
+     *    storable while keeping the `tag_url_hash` and `url_hash` indexes small
+     *    and fixed-width.
      */
-    protected static int $databaseVersion = 4;
+    protected static int $databaseVersion = 5;
 
     const DB_VERSION_OPTION = 'cachetags_db_version';
 
@@ -35,11 +39,12 @@ trait CreatesDatabaseTable
         return "CREATE TABLE `{$wpdb->prefix}cache_tags` (
             id bigint unsigned NOT NULL AUTO_INCREMENT,
             tag varchar(191) NOT NULL,
-            url varchar(191) NOT NULL,
+            url varchar(2048) NOT NULL,
+            url_hash binary(16) GENERATED ALWAYS AS (UNHEX(MD5(url))) STORED NOT NULL,
             created_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY (id),
-            UNIQUE KEY tag_url (tag, url),
-            KEY url (url),
+            UNIQUE KEY tag_url_hash (tag, url_hash),
+            KEY url_hash (url_hash),
             KEY created_at (created_at)
         ) {$charsetCollate}";
     }

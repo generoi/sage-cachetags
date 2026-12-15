@@ -135,11 +135,11 @@ class TestStoreUrl extends WP_UnitTestCase
 
     public function test_overlong_query_string_falls_back_to_the_path(): void
     {
-        $_GET = ['q' => str_repeat('a', 300)];
+        $_GET = ['q' => str_repeat('a', Util::MAX_URL_LENGTH + 1)];
 
         $url = Util::currentUrl();
 
-        $this->assertStringEndsWith('/shop/', $url, 'a key over the varchar(191) column falls back to the path');
+        $this->assertStringEndsWith('/shop/', $url, 'a key over the varchar(2048) column falls back to the path');
         $this->assertStringNotContainsString('?', $url);
     }
 }

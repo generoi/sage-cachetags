@@ -45,8 +45,8 @@ class TestLongUrl extends WP_UnitTestCase
 
     public function test_a_long_url_is_neither_stored_nor_cached(): void
     {
-        $this->visit(str_repeat('a', Util::MAX_LENGTH));
-        $this->assertGreaterThan(Util::MAX_LENGTH, strlen(Util::currentUrl()));
+        $this->visit(str_repeat('a', Util::MAX_URL_LENGTH));
+        $this->assertGreaterThan(Util::MAX_URL_LENGTH, strlen(Util::currentUrl()));
 
         $store = new WordpressDbStore;
         $bootstrap = $this->bootstrap($store);
@@ -82,15 +82,32 @@ class TestLongUrl extends WP_UnitTestCase
     public function test_the_store_does_not_insert_an_overlong_url(): void
     {
         $store = new WordpressDbStore;
-        $long = 'https://example.com/'.str_repeat('a', Util::MAX_LENGTH).'/';
+        $long = 'https://example.com/'.str_repeat('a', Util::MAX_URL_LENGTH).'/';
 
         $this->assertFalse($store->save(['post:4244'], $long));
         $this->assertSame([], $store->get(['post:4244']));
 
-        $limit = 'https://example.com/'.str_repeat('a', Util::MAX_LENGTH - 21).'/';
-        $this->assertSame(Util::MAX_LENGTH, strlen($limit));
+        $limit = 'https://example.com/'.str_repeat('a', Util::MAX_URL_LENGTH - 21).'/';
+        $this->assertSame(Util::MAX_URL_LENGTH, strlen($limit));
         $this->assertTrue($store->save(['post:4244'], $limit));
         $this->assertSame([$limit], $store->get(['post:4244']), 'a URL exactly at the limit is stored');
+    }
+
+    public function test_urls_longer_than_191_bytes_are_stored_queried_and_cleared(): void
+    {
+        $store = new WordpressDbStore;
+        // Realistic percent-encoded Finnish/Swedish URL (>191 bytes, <2048 bytes).
+        $url = 'https://example.com/uutiset/'.str_repeat('t%C3%A4m%C3%A4-on-pitk%C3%A4-', 12).'artikkeli/';
+        $this->assertGreaterThan(Util::MAX_LENGTH, strlen($url));
+        $this->assertLessThanOrEqual(Util::MAX_URL_LENGTH, strlen($url));
+
+        $this->assertTrue($store->save(['post:4245', 'archive:post'], $url));
+        $this->assertSame([$url], $store->get(['post:4245']));
+        $this->assertEqualsCanonicalizing(['post:4245', 'archive:post'], $store->tagsForUrl($url));
+
+        $this->assertTrue($store->clear([$url], ['post:4245']));
+        $this->assertSame([], $store->get(['post:4245']));
+        $this->assertSame([], $store->tagsForUrl($url));
     }
 
     private function visit(string $path): void

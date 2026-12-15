@@ -20,8 +20,15 @@ class WordpressDbStore implements InspectableStore, ListableStore, PrunableStore
     /** Max tags per SELECT WHERE tag IN (...) batch. */
     const GET_CHUNK_SIZE = 200;
 
-    /** Max URLs per DELETE WHERE url IN (...) batch (avoids max_allowed_packet & wide locks). */
+    /** Max URLs per DELETE WHERE url_hash/url IN (...) batch (avoids max_allowed_packet & wide locks). */
     const CLEAR_CHUNK_SIZE = 500;
+
+    /**
+     * Whether the current blog's table has the schema v5 `url_hash` column.
+     *
+     * @var array<int, bool>
+     */
+    protected array $hasUrlHash = [];
 
     /**
      * @param  string[]  $tags
@@ -32,8 +39,9 @@ class WordpressDbStore implements InspectableStore, ListableStore, PrunableStore
             return true;
         }
 
-        // Don't let MySQL truncate it into a key that matches no page.
-        if (! Util::isStorableUrl($url)) {
+        // Don't let MySQL truncate it into a key that matches no page (including
+        // pre-v5 tables still using varchar(191) before `--rebuild`).
+        if (! Util::isStorableUrl($url) || (strlen($url) > Util::MAX_LENGTH && ! $this->hasUrlHash())) {
             return false;
         }
 
@@ -166,13 +174,23 @@ class WordpressDbStore implements InspectableStore, ListableStore, PrunableStore
         }
 
         $ok = true;
+        $useHash = $this->hasUrlHash();
         foreach (array_chunk(array_values(array_unique($urls)), static::CLEAR_CHUNK_SIZE) as $chunk) {
-            $placeholders = implode(',', array_fill(0, count($chunk), '%s'));
+            $urlPlaceholders = implode(',', array_fill(0, count($chunk), '%s'));
 
-            $sql = $wpdb->prepare("
-                DELETE FROM `{$wpdb->prefix}cache_tags`
-                WHERE `url` IN ({$placeholders})
-            ", ...$chunk);
+            if ($useHash) {
+                $hashPlaceholders = implode(',', array_fill(0, count($chunk), 'UNHEX(%s)'));
+                $hashes = array_map('md5', $chunk);
+                $sql = $wpdb->prepare("
+                    DELETE FROM `{$wpdb->prefix}cache_tags`
+                    WHERE `url_hash` IN ({$hashPlaceholders}) AND `url` IN ({$urlPlaceholders})
+                ", ...[...$hashes, ...$chunk]);
+            } else {
+                $sql = $wpdb->prepare("
+                    DELETE FROM `{$wpdb->prefix}cache_tags`
+                    WHERE `url` IN ({$urlPlaceholders})
+                ", ...$chunk);
+            }
 
             // A 0-row delete (already cleared) is success, not failure.
             if (! $this->writeWithRetry($sql)) {
@@ -269,10 +287,12 @@ class WordpressDbStore implements InspectableStore, ListableStore, PrunableStore
         global $wpdb;
         $table = "{$wpdb->prefix}cache_tags";
 
+        $urlColumn = $this->hasUrlHash() ? 'url_hash' : 'url';
+
         return [
             'rows' => (int) $wpdb->get_var("SELECT COUNT(*) FROM `{$table}`"),
             'tags' => (int) $wpdb->get_var("SELECT COUNT(DISTINCT tag) FROM `{$table}`"),
-            'urls' => (int) $wpdb->get_var("SELECT COUNT(DISTINCT url) FROM `{$table}`"),
+            'urls' => (int) $wpdb->get_var("SELECT COUNT(DISTINCT {$urlColumn}) FROM `{$table}`"),
         ];
     }
 
@@ -301,8 +321,32 @@ class WordpressDbStore implements InspectableStore, ListableStore, PrunableStore
     {
         global $wpdb;
 
+        if ($this->hasUrlHash()) {
+            return $wpdb->get_col($wpdb->prepare("
+                SELECT tag FROM `{$wpdb->prefix}cache_tags`
+                WHERE url_hash = UNHEX(%s) AND url = %s
+            ", md5($url), $url));
+        }
+
         return $wpdb->get_col($wpdb->prepare("
             SELECT tag FROM `{$wpdb->prefix}cache_tags` WHERE url = %s
         ", $url));
+    }
+
+    /**
+     * Detect whether the site's table has been rebuilt to schema v5 (`url_hash`),
+     * so pre-v5 tables keep working seamlessly until `wp cachetags database --rebuild`.
+     */
+    protected function hasUrlHash(): bool
+    {
+        $blogId = function_exists('get_current_blog_id') ? (int) get_current_blog_id() : 0;
+        if (isset($this->hasUrlHash[$blogId])) {
+            return $this->hasUrlHash[$blogId];
+        }
+
+        global $wpdb;
+        $column = $wpdb->get_var("SHOW COLUMNS FROM `{$wpdb->prefix}cache_tags` LIKE 'url_hash'");
+
+        return $this->hasUrlHash[$blogId] = ($column === 'url_hash');
     }
 }
