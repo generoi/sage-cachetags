@@ -57,6 +57,10 @@ class Util
             return false;
         }
 
+        if (self::hasPostPasswordCookie()) {
+            return false;
+        }
+
         return empty($request['password']);
     }
 
@@ -82,8 +86,10 @@ class Util
     public static function isCacheableRequest(): bool
     {
         // Previews render unsaved content; the admin bar bakes per-user chrome
-        // into the HTML. Never cache either — not overridable.
-        if (is_preview() || is_admin_bar_showing()) {
+        // into the HTML; a post-password cookie unlocks password-protected
+        // content for this visitor only. Never cache any of these — not
+        // overridable.
+        if (is_preview() || is_admin_bar_showing() || self::hasPostPasswordCookie()) {
             return false;
         }
 
@@ -98,6 +104,34 @@ class Util
         // priority (<10); the response vetoes (cart, forms) run at the default
         // priority and so always have the final say.
         return (bool) apply_filters('cachetags/cacheable', ! is_user_logged_in());
+    }
+
+    /**
+     * Whether the request carries WordPress's post-password cookie
+     * (`wp-postpass_<COOKIEHASH>`), which unlocks password-protected content
+     * for this visitor only.
+     *
+     * Matches the exact cookie name WordPress core's `post_password_required()`
+     * reads whenever `COOKIEHASH` is defined (preventing sibling sites sharing
+     * a parent cookie domain or bogus `wp-postpass_*` headers from defeating
+     * caching), falling back to a hex-hash prefix check only if `COOKIEHASH` is
+     * not defined.
+     */
+    protected static function hasPostPasswordCookie(): bool
+    {
+        if (defined('COOKIEHASH') && COOKIEHASH !== '') {
+            $value = $_COOKIE['wp-postpass_'.COOKIEHASH] ?? null;
+
+            return is_string($value) && trim($value) !== '';
+        }
+
+        foreach ($_COOKIE as $name => $value) {
+            if (is_string($name) && preg_match('/^wp-postpass_[0-9a-f]+$/i', $name) && is_string($value) && trim($value) !== '') {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

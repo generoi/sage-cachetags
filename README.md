@@ -611,7 +611,9 @@ filter. The header-size collapse keeps the broader tag set bounded.
 
 Some responses must never be stored in a shared cache. `Util::isCacheableRequest()`
 returns `false` for previews, any request showing the admin bar (per-user
-chrome baked into the HTML), a page whose stored URL is longer than the
+chrome baked into the HTML), any request carrying WordPress's post-password
+cookie (`wp-postpass_<COOKIEHASH>`, which unlocks password-protected content
+for that visitor only), a page whose stored URL is longer than the
 `varchar(191)` url column (it can't be stored, so nothing could purge it; such
 pages also get `nocache_headers()`), and — by default — for logged-in users. When a
 request is not cacheable the plugin skips tagging it and defines `DONOTCACHEPAGE`
