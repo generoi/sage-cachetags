@@ -27,6 +27,9 @@ class TestDatabase extends WP_UnitTestCase
 
         $unique = $wpdb->get_results("SHOW INDEX FROM {$wpdb->prefix}cache_tags WHERE Key_name = 'tag_url'");
         $this->assertNotEmpty($unique, '(tag, url) is kept unique');
+
+        $createdAt = $wpdb->get_results("SHOW INDEX FROM {$wpdb->prefix}cache_tags WHERE Key_name = 'created_at'");
+        $this->assertNotEmpty($createdAt, 'created_at index exists for prune() queries');
     }
 
     // createTable provisions a missing table and is a safe no-op on an existing
