@@ -181,9 +181,14 @@ class Util
     }
 
     /**
-     * Max length of a stored tag or URL — the `varchar(191)` store columns.
+     * Max length of a stored tag — the `varchar(191)` tag column.
      */
     const MAX_LENGTH = 191;
+
+    /**
+     * Max length of a stored URL — the `varchar(2048)` url column (schema v5).
+     */
+    const MAX_URL_LENGTH = 2048;
 
     /**
      * Whether a URL fits the store's url column. Longer URLs are never stored
@@ -192,7 +197,7 @@ class Util
      */
     public static function isStorableUrl(string $url): bool
     {
-        return strlen($url) <= self::MAX_LENGTH;
+        return strlen($url) <= self::MAX_URL_LENGTH;
     }
 
     /**
@@ -287,9 +292,9 @@ class Util
         $params = map_deep(wp_unslash($params), 'sanitize_text_field');
         $full = $url.'?'.http_build_query($params);
 
-        // The url column is varchar(191); fall back to the path if the query
+        // The url column is varchar(2048); fall back to the path if the query
         // string overflows it, which also bounds pathological junk-param keys.
-        return strlen($full) <= self::MAX_LENGTH ? $full : $url;
+        return strlen($full) <= self::MAX_URL_LENGTH ? $full : $url;
     }
 
     /**

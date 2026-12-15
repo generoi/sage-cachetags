@@ -16,6 +16,7 @@ use Genero\Sage\CacheTags\Invalidators\DebugCacheInvalidator;
 use Genero\Sage\CacheTags\NonceCron;
 use Genero\Sage\CacheTags\PruneCron;
 use Genero\Sage\CacheTags\Stores\TransientStore;
+use Genero\Sage\CacheTags\Util;
 
 /**
  * @covers \Genero\Sage\CacheTags\Bootstrap
@@ -339,7 +340,7 @@ class TestBootstrap extends WP_UnitTestCase
         $restUrl->setAccessible(true);
 
         $request = new WP_REST_Request('GET', '/wp/v2/posts');
-        $request->set_query_params(['search' => str_repeat('x', 250)]);
+        $request->set_query_params(['search' => str_repeat('x', Util::MAX_URL_LENGTH + 1)]);
         $request->set_attributes(['args' => ['search' => []]]);
 
         $url = $restUrl->invoke($bootstrap, $request);
