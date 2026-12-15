@@ -223,7 +223,9 @@ class Bootstrap
         // Apply schema migrations for existing installs — activation hooks don't
         // re-run on plugin updates. Runs per-site in admin; `wp cachetags
         // database` covers headless/network upgrades.
-        add_action('admin_init', [$this, 'upgradeTable']);
+        if (! $this->disable && $store instanceof WordpressDbStore) {
+            add_action('admin_init', [$this, 'upgradeTable']);
+        }
 
         // Bind actions and the save/purge hooks — unless disabled. Binding only
         // when enabled keeps a disabled install fully inert; the Nonce action in
