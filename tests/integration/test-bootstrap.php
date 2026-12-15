@@ -16,6 +16,7 @@ use Genero\Sage\CacheTags\Invalidators\DebugCacheInvalidator;
 use Genero\Sage\CacheTags\NonceCron;
 use Genero\Sage\CacheTags\PruneCron;
 use Genero\Sage\CacheTags\Stores\TransientStore;
+use Genero\Sage\CacheTags\Util;
 
 /**
  * @covers \Genero\Sage\CacheTags\Bootstrap
