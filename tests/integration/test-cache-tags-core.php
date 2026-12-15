@@ -193,7 +193,7 @@ class TestCacheTagsCore extends WP_UnitTestCase
 
     public function test_add_and_clear_dedupe_queued_tags_at_insert_time(): void
     {
-        $cacheTags = $this->make();
+        $cacheTags = $this->make(new RecordingStore, []);
 
         $cacheTags->add('post:1', 'post:1', ['post:1', 'post:2']);
         $cacheTags->clear('post:5', 'post:5', ['post:5', 'post:6']);

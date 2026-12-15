@@ -34,9 +34,22 @@ class TestNonceCron extends WP_UnitTestCase
         $prop->setAccessible(true);
         $prop->setValue($cacheTags, []);
 
-        NonceCron::purge();
+        $purged = [];
+        $capture = function (array $tags) use (&$purged) {
+            $purged = array_merge($purged, Tag::toStrings($tags));
 
-        $this->assertContains('nonce', Tag::toStrings($prop->getValue($cacheTags)));
+            return $tags;
+        };
+        add_filter(CacheTags::FILTER_TAGS, $capture);
+
+        try {
+            NonceCron::purge();
+        } finally {
+            remove_filter(CacheTags::FILTER_TAGS, $capture);
+        }
+
+        $this->assertContains('nonce', $purged);
+        $this->assertSame([], $prop->getValue($cacheTags), 'queue is emptied after purging so shutdown does not purge twice');
     }
 
     public function test_unschedule_clears_the_event(): void

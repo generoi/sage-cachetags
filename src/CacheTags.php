@@ -110,6 +110,8 @@ class CacheTags
      */
     public function add(string|Tag|array ...$tags): void
     {
+        $this->boundedTags = null;
+
         if ($tags === []) {
             return;
         }
@@ -118,18 +120,12 @@ class CacheTags
             $this->seenCacheTags = [];
         }
 
-        $added = false;
         foreach (Tag::fromMany($tags) as $tag) {
             $key = (string) $tag;
             if (! isset($this->seenCacheTags[$key])) {
                 $this->seenCacheTags[$key] = true;
                 $this->cacheTags[] = $tag;
-                $added = true;
             }
-        }
-
-        if ($added) {
-            $this->boundedTags = null;
         }
     }
 
