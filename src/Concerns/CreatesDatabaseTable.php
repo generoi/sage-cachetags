@@ -40,7 +40,7 @@ trait CreatesDatabaseTable
             id bigint unsigned NOT NULL AUTO_INCREMENT,
             tag varchar(191) NOT NULL,
             url varchar(2048) NOT NULL,
-            url_hash binary(16) GENERATED ALWAYS AS (UNHEX(MD5(url))) STORED NOT NULL,
+            url_hash binary(16) GENERATED ALWAYS AS (UNHEX(MD5(url))) STORED,
             created_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY (id),
             UNIQUE KEY tag_url_hash (tag, url_hash),
