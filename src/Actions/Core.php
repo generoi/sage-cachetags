@@ -1152,41 +1152,20 @@ class Core implements Action
             return $this->linkedMenusMap[$blogId];
         }
 
-        global $wpdb;
-
         $map = ['post_type' => [], 'taxonomy' => []];
-        $rows = $wpdb->get_results(
-            "SELECT
-                CAST(pm_id.meta_value AS UNSIGNED) AS object_id,
-                pm_type.meta_value AS item_type,
-                COALESCE(pm_obj.meta_value, '') AS item_object,
-                tt.term_id AS menu_id
-            FROM {$wpdb->posts} p
-            INNER JOIN {$wpdb->postmeta} pm_id
-                ON pm_id.post_id = p.ID AND pm_id.meta_key = '_menu_item_object_id'
-            INNER JOIN {$wpdb->postmeta} pm_type
-                ON pm_type.post_id = p.ID AND pm_type.meta_key = '_menu_item_type'
-            LEFT JOIN {$wpdb->postmeta} pm_obj
-                ON pm_obj.post_id = p.ID AND pm_obj.meta_key = '_menu_item_object'
-            INNER JOIN {$wpdb->term_relationships} tr
-                ON tr.object_id = p.ID
-            INNER JOIN {$wpdb->term_taxonomy} tt
-                ON tt.term_taxonomy_id = tr.term_taxonomy_id AND tt.taxonomy = 'nav_menu'
-            WHERE p.post_type = 'nav_menu_item'
-                AND p.post_status IN ('publish', 'draft')"
-        );
+        foreach (wp_get_nav_menus(['fields' => 'ids']) as $menuId) {
+            $menuId = (int) $menuId;
+            foreach (wp_get_nav_menu_items($menuId, ['update_post_term_cache' => false]) ?: [] as $item) {
+                $objectId = (int) ($item->object_id ?? 0);
+                if (! $objectId) {
+                    continue;
+                }
 
-        foreach ($rows ?: [] as $row) {
-            $objectId = (int) $row->object_id;
-            $menuId = (int) $row->menu_id;
-            if (! $objectId || ! $menuId) {
-                continue;
-            }
-
-            if ($row->item_type === 'taxonomy') {
-                $map['taxonomy'][(string) $row->item_object][$objectId][$menuId] = true;
-            } elseif ($row->item_type === 'post_type') {
-                $map['post_type'][$objectId][$menuId] = true;
+                if (($item->type ?? '') === 'taxonomy') {
+                    $map['taxonomy'][(string) ($item->object ?? '')][$objectId][$menuId] = true;
+                } elseif (($item->type ?? '') === 'post_type') {
+                    $map['post_type'][$objectId][$menuId] = true;
+                }
             }
         }
 

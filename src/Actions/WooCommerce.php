@@ -142,12 +142,13 @@ class WooCommerce implements Action
      */
     public function onProductPropsUpdated($product, array $updatedProps): void
     {
-        if (! $this->isPublishedProductObject($product)) {
+        $id = is_object($product) && method_exists($product, 'get_id') ? (int) $product->get_id() : 0;
+        if (! $id || ! $this->isPublishedProduct($id)) {
             return;
         }
 
         if (array_diff($updatedProps, self::NON_LISTING_META_PROPS)) {
-            $this->clearProductListings($product->get_id());
+            $this->clearProductListings($id);
         }
     }
 
@@ -158,12 +159,13 @@ class WooCommerce implements Action
      */
     public function onBeforeProductSave($product): void
     {
-        if (! $this->isPublishedProductObject($product)) {
+        $id = is_object($product) && method_exists($product, 'get_id') ? (int) $product->get_id() : 0;
+        if (! $id || ! $this->isPublishedProduct($id)) {
             return;
         }
 
-        if ($product->get_id() && array_intersect_key($product->get_changes(), array_flip(self::LISTING_POST_PROPS))) {
-            $this->clearProductListings($product->get_id());
+        if (array_intersect_key($product->get_changes(), array_flip(self::LISTING_POST_PROPS))) {
+            $this->clearProductListings($id);
         }
     }
 
@@ -331,23 +333,6 @@ class WooCommerce implements Action
         }
 
         return $post->post_status === 'publish';
-    }
-
-    /**
-     * @param  mixed  $product
-     */
-    protected function isPublishedProductObject($product): bool
-    {
-        if (! is_object($product) || ! method_exists($product, 'get_id')) {
-            return true;
-        }
-
-        $id = (int) $product->get_id();
-        if (! $id) {
-            return false;
-        }
-
-        return $this->isPublishedProduct($id);
     }
 
     public function markAuthForm(): void
