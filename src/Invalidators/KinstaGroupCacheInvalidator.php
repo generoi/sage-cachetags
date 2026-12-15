@@ -72,75 +72,7 @@ class KinstaGroupCacheInvalidator extends KinstaCacheInvalidator
             }
         }
 
-        // If posts or WooCommerce products are nested under the posts/shop page
-        // prefix (e.g. permalink structure `/blog/%postname%/` or product base
-        // `/shop/`), a `group|` purge on that page would wipe every item beneath it.
-        $postsPageId = (int) get_option('page_for_posts');
-        if ($postsPageId > 0) {
-            $permalinkStructure = trim((string) get_option('permalink_structure'), '/');
-            foreach ($this->pageAndTranslations($postsPageId) as $pageId) {
-                $postsUrl = get_permalink($pageId);
-                $postsPath = $postsUrl ? $this->siteRelativePath((string) $postsUrl, $pageId) : '';
-                if ($postsUrl && $postsPath !== '' && str_starts_with($permalinkStructure, $postsPath.'/')) {
-                    $urls[] = $postsUrl;
-                }
-            }
-        }
-
-        if (function_exists('wc_get_page_id')) {
-            $shopPageId = (int) wc_get_page_id('shop');
-            if ($shopPageId > 0) {
-                $wcPermalinks = (array) get_option('woocommerce_permalinks', []);
-                $productBase = trim((string) ($wcPermalinks['product_base'] ?? ''), '/');
-                foreach ($this->pageAndTranslations($shopPageId) as $pageId) {
-                    $shopUrl = get_permalink($pageId);
-                    $shopPath = $shopUrl ? $this->siteRelativePath((string) $shopUrl, $pageId) : '';
-                    if ($shopUrl && $shopPath !== '' && ($productBase === $shopPath || str_starts_with($productBase, $shopPath.'/'))) {
-                        $urls[] = $shopUrl;
-                    }
-                }
-            }
-        }
-
         return array_values(array_unique((array) \apply_filters(self::FILTER_EXACT_URLS, $urls)));
-    }
-
-    /**
-     * @return int[]
-     */
-    protected function pageAndTranslations(int $pageId): array
-    {
-        if (function_exists('pll_get_post_translations')) {
-            $translations = array_values(array_filter(array_map('intval', (array) pll_get_post_translations($pageId))));
-            if ($translations !== []) {
-                return $translations;
-            }
-        }
-
-        return [$pageId];
-    }
-
-    /**
-     * Strip the site's home path (and any Polylang language prefix for this page)
-     * so subdirectory multisite and Polylang URLs match relative permalink bases.
-     */
-    protected function siteRelativePath(string $url, int $pageId): string
-    {
-        $path = trim((string) parse_url($url, PHP_URL_PATH), '/');
-        $homePath = trim((string) parse_url((string) \home_url('/'), PHP_URL_PATH), '/');
-
-        if ($homePath !== '' && str_starts_with($path.'/', $homePath.'/')) {
-            $path = ltrim(substr($path, strlen($homePath)), '/');
-        }
-
-        if (function_exists('pll_get_post_language')) {
-            $lang = pll_get_post_language($pageId);
-            if (is_string($lang) && $lang !== '' && str_starts_with($path.'/', $lang.'/')) {
-                $path = ltrim(substr($path, strlen($lang)), '/');
-            }
-        }
-
-        return $path;
     }
 
     protected function isExactUrl(string $url): bool

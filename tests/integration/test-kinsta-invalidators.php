@@ -246,18 +246,6 @@ class TestKinstaInvalidators extends WP_UnitTestCase
         ], $list);
     }
 
-    public function test_group_invalidator_purges_posts_page_exactly_when_permalinks_nest_under_it(): void
-    {
-        $this->set_permalink_structure('/blog/%postname%/');
-        $blogPageId = self::factory()->post->create(['post_type' => 'page', 'post_name' => 'blog', 'post_status' => 'publish']);
-        update_option('page_for_posts', $blogPageId);
-
-        $blogUrl = get_permalink($blogPageId);
-        $list = (new KinstaGroupCacheInvalidator)->purgeList(['blog' => $blogUrl]);
-
-        $this->assertSame(['single|blog'], array_keys($list));
-    }
-
     public function test_clear_runs_the_real_curl_request_and_logs_failure_when_unreachable(): void
     {
         // The Kinsta MU endpoint (https://localhost/kinsta-clear-cache/...) isn't

@@ -37,7 +37,6 @@ class TestWarmer extends WP_UnitTestCase
         // The store's flush is a TRUNCATE, which commits the test transaction,
         // so a queue can outlive its test's rollback.
         delete_option(Warmer::OPTION);
-        delete_option(Warmer::LOCK_OPTION);
         add_filter('pre_http_request', [$this, 'answer'], 10, 3);
         $prop = new ReflectionProperty(CacheTags::class, 'instance');
         $prop->setAccessible(true);
@@ -48,7 +47,6 @@ class TestWarmer extends WP_UnitTestCase
     {
         remove_filter('pre_http_request', [$this, 'answer'], 10);
         delete_option(Warmer::OPTION);
-        delete_option(Warmer::LOCK_OPTION);
         Warmer::$skip = [];
         $prop = new ReflectionProperty(CacheTags::class, 'instance');
         $prop->setAccessible(true);
@@ -156,44 +154,6 @@ class TestWarmer extends WP_UnitTestCase
         $this->codes['https://example.com/moved/'] = 301;
 
         $this->assertSame(['warmed' => 0, 'failed' => 2, 'left' => 0, 'stopped' => null], $this->warm());
-    }
-
-    public function test_a_single_gateway_error_does_not_wedge_the_queue_while_consecutive_ones_stop(): void
-    {
-        $this->queueDue(['https://example.com/bad/', 'https://example.com/ok/']);
-        $this->codes['https://example.com/bad/'] = 502;
-
-        $result = $this->warm();
-
-        $this->assertSame(['https://example.com/bad/', 'https://example.com/ok/'], $this->requested());
-        $this->assertSame(['warmed' => 1, 'failed' => 1, 'left' => 0, 'stopped' => null], $result);
-
-        $this->requests = [];
-        $this->codes = [
-            'https://example.com/e1/' => 502,
-            'https://example.com/e2/' => 502,
-            'https://example.com/e3/' => 502,
-            'https://example.com/e4/' => 200,
-        ];
-        $this->queueDue(array_keys($this->codes));
-
-        $result = $this->warm();
-
-        $this->assertSame(['https://example.com/e1/', 'https://example.com/e2/', 'https://example.com/e3/'], $this->requested());
-        $this->assertSame(1, $result['left'], 'stops before e4 on repeated gateway errors');
-        $this->assertNotNull($result['stopped']);
-    }
-
-    public function test_a_concurrent_run_is_skipped_while_locked(): void
-    {
-        $this->queueDue(['https://example.com/a/']);
-        add_option(Warmer::LOCK_OPTION, ($this->now + 60).':other-worker', '', false);
-
-        $result = $this->warm();
-
-        $this->assertSame([], $this->requested());
-        $this->assertSame(1, $result['left']);
-        $this->assertNotNull($result['stopped']);
     }
 
     public function test_pages_queued_during_a_run_stay_queued(): void

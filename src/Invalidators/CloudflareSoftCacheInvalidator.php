@@ -41,11 +41,6 @@ class CloudflareSoftCacheInvalidator extends CloudflareCacheInvalidator implemen
         return new DeferredQueue('cloudflare_hard', self::DEFERRED_DELAY);
     }
 
-    public static function runDeferred(): void
-    {
-        (new static)->retryDeferredSoft();
-    }
-
     public static function runDeferredHard(): void
     {
         (new static)->retryDeferredHard();
@@ -62,11 +57,6 @@ class CloudflareSoftCacheInvalidator extends CloudflareCacheInvalidator implemen
         $softOk = parent::retryDeferred();
 
         return $hardOk && $softOk;
-    }
-
-    public function retryDeferredSoft(): bool
-    {
-        return parent::retryDeferred();
     }
 
     public function retryDeferredHard(): bool

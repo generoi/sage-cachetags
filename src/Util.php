@@ -246,8 +246,6 @@ class Util
      */
     const IGNORED_URL_PARAMS = [
         // Campaign / click trackers (Google, Microsoft, Facebook, GA linker).
-        // Entries longer than 1 char ending in `_` match as a prefix when added
-        // via `cachetags/url-ignored-params`.
         'utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'utm_id',
         'gclid', 'gad_source', 'gbraid', 'wbraid', 'dclid', 'fbclid', 'msclkid', '_gl',
         // Volatile WordPress per-request params.
@@ -279,7 +277,7 @@ class Util
         }
 
         $ignored = (array) apply_filters('cachetags/url-ignored-params', self::IGNORED_URL_PARAMS);
-        $params = self::filterIgnoredParams($_GET, $ignored);
+        $params = array_diff_key($_GET, array_flip($ignored));
 
         if (empty($params)) {
             return $url;
@@ -292,49 +290,6 @@ class Util
         // The url column is varchar(191); fall back to the path if the query
         // string overflows it, which also bounds pathological junk-param keys.
         return strlen($full) <= self::MAX_LENGTH ? $full : $url;
-    }
-
-    /**
-     * Strip exact and prefix-matched (`foo_`) ignored query parameters.
-     * A bare `_` is matched literally (jQuery cache buster), not as a prefix.
-     *
-     * @param  array<string, mixed>  $params
-     * @param  string[]  $ignored
-     * @return array<string, mixed>
-     */
-    protected static function filterIgnoredParams(array $params, array $ignored): array
-    {
-        $exact = [];
-        $prefixes = [];
-
-        foreach ($ignored as $entry) {
-            $entry = (string) $entry;
-            if (strlen($entry) > 1 && str_ends_with($entry, '_')) {
-                $prefixes[] = $entry;
-            } else {
-                $exact[$entry] = true;
-            }
-        }
-
-        $filtered = [];
-        foreach ($params as $key => $value) {
-            $keyStr = (string) $key;
-            if (isset($exact[$keyStr])) {
-                continue;
-            }
-            $matched = false;
-            foreach ($prefixes as $prefix) {
-                if (str_starts_with($keyStr, $prefix)) {
-                    $matched = true;
-                    break;
-                }
-            }
-            if (! $matched) {
-                $filtered[$key] = $value;
-            }
-        }
-
-        return $filtered;
     }
 
     /**
@@ -377,7 +332,7 @@ class Util
         }
 
         $ignored = (array) apply_filters('cachetags/url-ignored-params', self::IGNORED_URL_PARAMS);
-        $params = array_keys(self::filterIgnoredParams($_GET, $ignored));
+        $params = array_keys(array_diff_key($_GET, array_flip($ignored)));
         $publicQueryVars = $GLOBALS['wp']->public_query_vars ?? [];
         $renderParams = (array) apply_filters('cachetags/render-params', self::RENDER_PARAMS);
 

@@ -56,31 +56,12 @@ class TestStoreUrl extends WP_UnitTestCase
 
     public function test_strips_tracking_and_volatile_params(): void
     {
-        $_GET = [
-            'utm_source' => 'newsletter',
-            'gclid' => 'x',
-            'fbclid' => 'y',
-            '_' => '123',
-            '_brand' => 'mutti',
-        ];
+        $_GET = ['utm_source' => 'newsletter', 'gclid' => 'x', 'fbclid' => 'y', '_' => '123'];
 
         $url = Util::currentUrl();
 
-        $this->assertStringEndsWith('/shop/?_brand=mutti', $url, 'bare _ does not act as a prefix and strip _brand');
-        $this->assertStringNotContainsString('utm_', $url);
-        $this->assertStringNotContainsString('gclid', $url);
-    }
-
-    public function test_ignored_params_support_prefix_matching_via_filter(): void
-    {
-        $_GET = ['mtm_campaign' => 'spring', 'hsa_cam' => '123', 'orderby' => 'price'];
-        add_filter('cachetags/url-ignored-params', fn ($p) => [...$p, 'mtm_', 'hsa_']);
-
-        $url = Util::currentUrl();
-
-        $this->assertStringEndsWith('/shop/?orderby=price', $url);
-        $this->assertStringNotContainsString('mtm_', $url);
-        $this->assertStringNotContainsString('hsa_', $url);
+        $this->assertStringEndsWith('/shop/', $url);
+        $this->assertStringNotContainsString('?', $url);
     }
 
     public function test_extensioned_urls_do_not_receive_a_trailing_slash_while_dotted_slugs_do(): void
