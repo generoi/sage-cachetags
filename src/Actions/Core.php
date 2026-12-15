@@ -1155,15 +1155,26 @@ class Core implements Action
         $map = ['post_type' => [], 'taxonomy' => []];
         foreach (wp_get_nav_menus(['fields' => 'ids']) as $menuId) {
             $menuId = (int) $menuId;
-            foreach (wp_get_nav_menu_items($menuId, ['update_post_term_cache' => false]) ?: [] as $item) {
-                $objectId = (int) ($item->object_id ?? 0);
+            $itemIds = get_objects_in_term($menuId, 'nav_menu');
+            if (! is_array($itemIds) || $itemIds === []) {
+                continue;
+            }
+
+            // Read raw item meta directly rather than wp_get_nav_menu_items(),
+            // which filters out items whose target post was just trashed.
+            update_meta_cache('post', $itemIds);
+            foreach ($itemIds as $itemId) {
+                $itemId = (int) $itemId;
+                $objectId = (int) get_post_meta($itemId, '_menu_item_object_id', true);
                 if (! $objectId) {
                     continue;
                 }
 
-                if (($item->type ?? '') === 'taxonomy') {
-                    $map['taxonomy'][(string) ($item->object ?? '')][$objectId][$menuId] = true;
-                } elseif (($item->type ?? '') === 'post_type') {
+                $type = (string) get_post_meta($itemId, '_menu_item_type', true);
+                if ($type === 'taxonomy') {
+                    $object = (string) get_post_meta($itemId, '_menu_item_object', true);
+                    $map['taxonomy'][$object][$objectId][$menuId] = true;
+                } elseif ($type === 'post_type') {
                     $map['post_type'][$objectId][$menuId] = true;
                 }
             }
