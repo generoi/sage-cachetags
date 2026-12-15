@@ -58,12 +58,8 @@ class TestStoreUrl extends WP_UnitTestCase
     {
         $_GET = [
             'utm_source' => 'newsletter',
-            'utm_custom' => 'abc',
             'gclid' => 'x',
             'fbclid' => 'y',
-            'srsltid' => 'z',
-            'mtm_campaign' => 'spring',
-            'hsa_cam' => '123',
             '_' => '123',
             '_brand' => 'mutti',
         ];
@@ -72,19 +68,35 @@ class TestStoreUrl extends WP_UnitTestCase
 
         $this->assertStringEndsWith('/shop/?_brand=mutti', $url, 'bare _ does not act as a prefix and strip _brand');
         $this->assertStringNotContainsString('utm_', $url);
-        $this->assertStringNotContainsString('srsltid', $url);
+        $this->assertStringNotContainsString('gclid', $url);
+    }
+
+    public function test_ignored_params_support_prefix_matching_via_filter(): void
+    {
+        $_GET = ['mtm_campaign' => 'spring', 'hsa_cam' => '123', 'orderby' => 'price'];
+        add_filter('cachetags/url-ignored-params', fn ($p) => [...$p, 'mtm_', 'hsa_']);
+
+        $url = Util::currentUrl();
+
+        $this->assertStringEndsWith('/shop/?orderby=price', $url);
         $this->assertStringNotContainsString('mtm_', $url);
         $this->assertStringNotContainsString('hsa_', $url);
     }
 
-    public function test_extensioned_urls_do_not_receive_a_trailing_slash(): void
+    public function test_extensioned_urls_do_not_receive_a_trailing_slash_while_dotted_slugs_do(): void
     {
         global $wp;
-        $wp->request = 'wp-sitemap.xml';
         $_GET = [];
 
+        $wp->request = 'wp-sitemap.xml';
         $this->assertStringEndsWith('/wp-sitemap.xml', Util::currentUrl());
         $this->assertStringNotContainsString('.xml/', Util::currentUrl());
+
+        $wp->request = 'news/release-2.0';
+        $this->assertStringEndsWith('/news/release-2.0/', Util::currentUrl(), 'dotted post slugs keep trailing slash');
+
+        $wp->request = 'clients/acme.fi';
+        $this->assertStringEndsWith('/clients/acme.fi/', Util::currentUrl(), 'domain-like slugs keep trailing slash');
     }
 
     public function test_ignored_params_are_filterable(): void
@@ -110,7 +122,7 @@ class TestStoreUrl extends WP_UnitTestCase
     {
         add_filter('cachetags/store-query-string', '__return_false');
 
-        foreach ([['s' => 'shoes'], ['orderby' => 'price'], ['paged' => '2'], ['cat' => '5'], ['filter_color' => 'red'], ['min_price' => '10'], ['fwp_size' => 'm'], ['query-0-page' => '2'], ['utm_source' => 'x', 'orderby' => 'price']] as $get) {
+        foreach ([['s' => 'shoes'], ['orderby' => 'price'], ['paged' => '2'], ['cat' => '5'], ['filter_color' => 'red'], ['min_price' => '10'], ['fwp_size' => 'm'], ['query-0-page' => '2'], ['query-page' => '2'], ['utm_source' => 'x', 'orderby' => 'price']] as $get) {
             $_GET = $get;
 
             $this->assertTrue(Util::isUnstoredQueryVariant(), http_build_query($get));

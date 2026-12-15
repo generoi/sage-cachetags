@@ -234,14 +234,28 @@ class TestKinstaInvalidators extends WP_UnitTestCase
     public function test_group_invalidator_purges_rest_routes_exactly(): void
     {
         $list = (new KinstaGroupCacheInvalidator)->purgeList([
+            'root' => 'https://example.com/wp-json',
             'posts' => 'https://example.com/wp-json/wp/v2/posts',
             'shop' => 'https://example.com/shop/',
         ]);
 
         $this->assertSame([
+            'single|root' => 'example.com/wp-json',
             'single|posts' => 'example.com/wp-json/wp/v2/posts',
             'group|shop' => 'example.com/shop/',
         ], $list);
+    }
+
+    public function test_group_invalidator_purges_posts_page_exactly_when_permalinks_nest_under_it(): void
+    {
+        $this->set_permalink_structure('/blog/%postname%/');
+        $blogPageId = self::factory()->post->create(['post_type' => 'page', 'post_name' => 'blog', 'post_status' => 'publish']);
+        update_option('page_for_posts', $blogPageId);
+
+        $blogUrl = get_permalink($blogPageId);
+        $list = (new KinstaGroupCacheInvalidator)->purgeList(['blog' => $blogUrl]);
+
+        $this->assertSame(['single|blog'], array_keys($list));
     }
 
     public function test_clear_runs_the_real_curl_request_and_logs_failure_when_unreachable(): void

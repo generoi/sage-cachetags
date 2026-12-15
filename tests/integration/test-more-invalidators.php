@@ -19,9 +19,10 @@ if (! function_exists('rocket_clean_domain')) {
     }
 }
 if (! function_exists('rocket_clean_home')) {
-    function rocket_clean_home()
+    function rocket_clean_home($lang = '')
     {
         $GLOBALS['__rocket_home'] = true;
+        $GLOBALS['__rocket_home_langs'][] = $lang;
     }
 }
 
@@ -37,6 +38,7 @@ class TestMoreInvalidators extends WP_UnitTestCase
         $GLOBALS['__rocket_files'] = null;
         $GLOBALS['__rocket_domain'] = false;
         $GLOBALS['__rocket_home'] = false;
+        $GLOBALS['__rocket_home_langs'] = [];
     }
 
     public function test_wprocket_cleans_the_given_urls(): void

@@ -41,17 +41,32 @@ class CloudflareSoftCacheInvalidator extends CloudflareCacheInvalidator implemen
         return new DeferredQueue('cloudflare_hard', self::DEFERRED_DELAY);
     }
 
+    public static function runDeferred(): void
+    {
+        (new static)->retryDeferredSoft();
+    }
+
     public static function runDeferredHard(): void
     {
         (new static)->retryDeferredHard();
     }
 
+    /**
+     * Drain deferred hard purges first so urgent invalidations (e.g. nonces,
+     * password-protected posts) aren't starved behind soft purges if the
+     * Cloudflare rate-limit bucket is tight.
+     */
     public function retryDeferred(): bool
     {
-        $softOk = parent::retryDeferred();
         $hardOk = $this->retryDeferredHard();
+        $softOk = parent::retryDeferred();
 
-        return $softOk && $hardOk;
+        return $hardOk && $softOk;
+    }
+
+    public function retryDeferredSoft(): bool
+    {
+        return parent::retryDeferred();
     }
 
     public function retryDeferredHard(): bool

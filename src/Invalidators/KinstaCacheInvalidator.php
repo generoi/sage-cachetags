@@ -127,11 +127,18 @@ class KinstaCacheInvalidator implements Invalidator
      */
     protected function logPurgeFailure(string $endpoint, int $status, int $errno, string $error): void
     {
+        $detail = '';
+        if ($errno !== 0) {
+            $detail = " (cURL {$errno}: {$error})";
+        } elseif ($error !== '') {
+            $detail = " ({$error})";
+        }
+
         error_log(sprintf(
             '[sage-cachetags] Kinsta purge to %s failed: HTTP %d%s',
             $endpoint,
             $status,
-            $errno !== 0 ? " (cURL {$errno}: {$error})" : '',
+            $detail,
         ));
     }
 

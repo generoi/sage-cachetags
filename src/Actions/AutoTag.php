@@ -81,7 +81,7 @@ class AutoTag implements Action
 
         $cacheableIdsQuery = $this->queryTargetsCacheablePostTypes($query);
         foreach ($query->posts as $post) {
-            $tags[] = $this->postTag($post, $cacheableIdsQuery);
+            array_push($tags, ...$this->postTag($post, $cacheableIdsQuery));
         }
 
         if ($tags !== []) {

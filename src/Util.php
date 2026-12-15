@@ -245,14 +245,12 @@ class Util
      * belongs at the edge.
      */
     const IGNORED_URL_PARAMS = [
-        // Campaign / click trackers (Google, Microsoft, Meta, TikTok, Pinterest, X,
-        // LinkedIn, Reddit, Snapchat, Yandex, Klaviyo, HubSpot, Matomo, Piwik, Mailchimp).
-        // Entries longer than 1 char ending in `_` match as a prefix.
-        'utm_', 'utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'utm_id',
-        'gclid', 'gad_source', 'gad_campaignid', 'gbraid', 'wbraid', 'gclsrc', 'dclid', 'srsltid',
-        'fbclid', 'msclkid', 'ttclid', 'epik', 'twclid', 'li_fat_id', 'rdt_cid', 'sclid', 'yclid',
-        'igshid', 'igsh', '_gl', '_kx', '_hsenc', 'hsa_', 'mtm_', 'pk_', 'mc_cid', 'mc_eid',
-        // Volatile WordPress / jQuery per-request params.
+        // Campaign / click trackers (Google, Microsoft, Facebook, GA linker).
+        // Entries longer than 1 char ending in `_` match as a prefix when added
+        // via `cachetags/url-ignored-params`.
+        'utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'utm_id',
+        'gclid', 'gad_source', 'gbraid', 'wbraid', 'dclid', 'fbclid', 'msclkid', '_gl',
+        // Volatile WordPress per-request params.
         '_wpnonce', '_',
     ];
 
@@ -263,9 +261,10 @@ class Util
         $path = (string) ($wp->request ?? '');
         $url = home_url($path);
 
-        // Preserve extensioned endpoints (e.g. wp-sitemap.xml, robots.txt, feed.json)
-        // without adding a trailing slash that doesn't match the cached request URI.
-        if ($path === '' || ! preg_match('/\.[a-z0-9]{1,5}$/i', $path)) {
+        // Preserve known extensioned endpoints (e.g. wp-sitemap.xml, robots.txt,
+        // feed.json) without adding a trailing slash, while keeping trailing
+        // slashes on post slugs that happen to contain dots (e.g. /release-2.0/).
+        if ($path === '' || ! preg_match('/\.(?:xml|xsl|txt|json|rss|atom|rdf|html?|webmanifest)$/i', $path)) {
             $url = trailingslashit($url);
         }
 
@@ -384,7 +383,7 @@ class Util
 
         foreach ($params as $param) {
             $param = (string) $param;
-            if (in_array($param, $publicQueryVars, true) || preg_match('/^query-\d+-page$/', $param)) {
+            if (in_array($param, $publicQueryVars, true) || preg_match('/^query-(?:\d+-)?page$/', $param)) {
                 return true;
             }
             foreach ($renderParams as $renderParam) {

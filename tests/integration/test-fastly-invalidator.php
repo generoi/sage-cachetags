@@ -272,6 +272,31 @@ class TestFastlyInvalidator extends WP_UnitTestCase
         $tags = array_map(fn ($i) => "post:{$i}", range(1, FastlyCacheInvalidator::MAX_KEYS_PER_PURGE * 11));
 
         $this->assertFalse($invalidator->clear([], $tags));
-        $this->assertSame(2, $invalidator->windows, 'second window still runs despite first window failure');
+        $this->assertSame(2, $invalidator->windows, 'second window still runs despite first window 500');
+    }
+
+    public function test_parallel_dispatch_aborts_remaining_windows_on_auth_failure(): void
+    {
+        $invalidator = new class extends FastlyCacheInvalidator
+        {
+            public int $windows = 0;
+
+            protected function requestMultiple(array $requests): array
+            {
+                $this->windows++;
+
+                return array_map(function () {
+                    $response = new Response;
+                    $response->status_code = 403;
+
+                    return $response;
+                }, $requests);
+            }
+        };
+
+        $tags = array_map(fn ($i) => "post:{$i}", range(1, FastlyCacheInvalidator::MAX_KEYS_PER_PURGE * 11));
+
+        $this->assertFalse($invalidator->clear([], $tags));
+        $this->assertSame(1, $invalidator->windows, 'stops immediately on 403 instead of hammering remaining windows');
     }
 }

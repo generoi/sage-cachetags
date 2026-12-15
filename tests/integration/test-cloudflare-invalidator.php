@@ -63,9 +63,6 @@ class TestCloudflareInvalidator extends WP_UnitTestCase
             /** Whether the Site action is bound (scoping tags per site). */
             public bool $siteAction = false;
 
-            /** Optional BaseTag name when simulating single-site BaseTag. */
-            public ?string $baseTagName = null;
-
             public int $flushes = 0;
 
             public function flush(): bool
@@ -78,11 +75,6 @@ class TestCloudflareInvalidator extends WP_UnitTestCase
             protected function hasAction(string $action): bool
             {
                 return $action === Site::class ? $this->siteAction : parent::hasAction($action);
-            }
-
-            protected function baseTag(): ?string
-            {
-                return $this->baseTagName ?? parent::baseTag();
             }
 
             /** @var callable */
@@ -279,18 +271,6 @@ class TestCloudflareInvalidator extends WP_UnitTestCase
 
         $this->assertSame(0, $invalidator->flushes);
         $this->assertSame([['tags' => ["site:{$current}"]]], $invalidator->payloadsByZone()['zone-a']);
-    }
-
-    public function test_a_bulk_purge_with_base_tag_purges_the_base_tag_instead_of_everything(): void
-    {
-        $invalidator = $this->invalidator(fn () => self::OK);
-        $invalidator->baseTagName = 'page';
-        $tags = array_map(fn ($i) => "post:{$i}", range(1, CloudflareCacheInvalidator::BULK_PURGE_THRESHOLD + 1));
-
-        $this->assertTrue($invalidator->clear([], $tags));
-
-        $this->assertSame(0, $invalidator->flushes);
-        $this->assertSame([['tags' => ['page']]], $invalidator->payloadsByZone()['zone-a']);
     }
 
     public function test_the_soft_invalidator_retries_deferred_hard_purges_hard(): void

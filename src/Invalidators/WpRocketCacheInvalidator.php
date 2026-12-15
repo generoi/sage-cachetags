@@ -24,20 +24,18 @@ class WpRocketCacheInvalidator implements ClearsStoreFirst
         }
 
         // rocket_clean_files() recursively deletes subdirectories, so passing
-        // the home URL would wipe the entire site cache. Handle the home URL
-        // with rocket_clean_home() when available.
-        $homeHost = strtolower((string) parse_url(home_url('/'), PHP_URL_HOST));
-        $homePath = rtrim((string) parse_url(home_url('/'), PHP_URL_PATH), '/');
-        $cleanHome = false;
+        // the home URL (or a Polylang language home like /sv/) would wipe the
+        // entire site or language cache. Handle home URLs with
+        // rocket_clean_home() when available.
+        $homes = $this->homeUrls();
+        $cleanHomeLangs = [];
         $files = [];
 
         foreach ($urls as $url) {
-            $host = strtolower((string) parse_url($url, PHP_URL_HOST));
-            $path = rtrim((string) parse_url($url, PHP_URL_PATH), '/');
-            $isHome = ($host === '' || $host === $homeHost) && $path === $homePath;
+            $matchedLang = $this->matchHomeLanguage($url, $homes);
 
-            if ($isHome && function_exists('rocket_clean_home')) {
-                $cleanHome = true;
+            if ($matchedLang !== null && function_exists('rocket_clean_home')) {
+                $cleanHomeLangs[$matchedLang] = true;
 
                 continue;
             }
@@ -45,8 +43,8 @@ class WpRocketCacheInvalidator implements ClearsStoreFirst
             $files[] = $url;
         }
 
-        if ($cleanHome) {
-            rocket_clean_home();
+        foreach (array_keys($cleanHomeLangs) as $lang) {
+            rocket_clean_home($lang);
         }
 
         if ($files !== []) {
@@ -54,6 +52,58 @@ class WpRocketCacheInvalidator implements ClearsStoreFirst
         }
 
         return true;
+    }
+
+    /**
+     * Map of normalized `host/path` => WP Rocket `$lang` argument (`''` for root home).
+     *
+     * @return array<string, string>
+     */
+    protected function homeUrls(): array
+    {
+        $homes = [];
+
+        if (function_exists('pll_languages_list') && function_exists('pll_home_url')) {
+            foreach (pll_languages_list() as $language) {
+                $homes[$this->urlKey((string) pll_home_url($language))] = (string) $language;
+            }
+        }
+
+        $rootKey = $this->urlKey((string) home_url('/'));
+        $homes[$rootKey] ??= '';
+
+        return $homes;
+    }
+
+    /**
+     * @param  array<string, string>  $homes
+     */
+    protected function matchHomeLanguage(string $url, array $homes): ?string
+    {
+        $key = $this->urlKey($url);
+        if (isset($homes[$key])) {
+            return $homes[$key];
+        }
+
+        // Relative URL without host (e.g. '/'): match against home_url()'s host.
+        if (parse_url($url, PHP_URL_HOST) === null) {
+            $host = strtolower((string) parse_url((string) home_url('/'), PHP_URL_HOST));
+            $path = rtrim((string) parse_url($url, PHP_URL_PATH), '/');
+            $withHost = $host.$path;
+            if (isset($homes[$withHost])) {
+                return $homes[$withHost];
+            }
+        }
+
+        return null;
+    }
+
+    protected function urlKey(string $url): string
+    {
+        $host = strtolower((string) parse_url($url, PHP_URL_HOST));
+        $path = rtrim((string) parse_url($url, PHP_URL_PATH), '/');
+
+        return $host.$path;
     }
 
     public function flush(): bool
