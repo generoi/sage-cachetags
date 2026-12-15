@@ -56,12 +56,35 @@ class TestStoreUrl extends WP_UnitTestCase
 
     public function test_strips_tracking_and_volatile_params(): void
     {
-        $_GET = ['utm_source' => 'newsletter', 'gclid' => 'x', 'fbclid' => 'y', '_' => '123'];
+        $_GET = [
+            'utm_source' => 'newsletter',
+            'utm_custom' => 'abc',
+            'gclid' => 'x',
+            'fbclid' => 'y',
+            'srsltid' => 'z',
+            'mtm_campaign' => 'spring',
+            'hsa_cam' => '123',
+            '_' => '123',
+            '_brand' => 'mutti',
+        ];
 
         $url = Util::currentUrl();
 
-        $this->assertStringEndsWith('/shop/', $url);
-        $this->assertStringNotContainsString('?', $url);
+        $this->assertStringEndsWith('/shop/?_brand=mutti', $url, 'bare _ does not act as a prefix and strip _brand');
+        $this->assertStringNotContainsString('utm_', $url);
+        $this->assertStringNotContainsString('srsltid', $url);
+        $this->assertStringNotContainsString('mtm_', $url);
+        $this->assertStringNotContainsString('hsa_', $url);
+    }
+
+    public function test_extensioned_urls_do_not_receive_a_trailing_slash(): void
+    {
+        global $wp;
+        $wp->request = 'wp-sitemap.xml';
+        $_GET = [];
+
+        $this->assertStringEndsWith('/wp-sitemap.xml', Util::currentUrl());
+        $this->assertStringNotContainsString('.xml/', Util::currentUrl());
     }
 
     public function test_ignored_params_are_filterable(): void
@@ -87,7 +110,7 @@ class TestStoreUrl extends WP_UnitTestCase
     {
         add_filter('cachetags/store-query-string', '__return_false');
 
-        foreach ([['s' => 'shoes'], ['orderby' => 'price'], ['paged' => '2'], ['cat' => '5'], ['filter_color' => 'red'], ['min_price' => '10'], ['fwp_size' => 'm'], ['utm_source' => 'x', 'orderby' => 'price']] as $get) {
+        foreach ([['s' => 'shoes'], ['orderby' => 'price'], ['paged' => '2'], ['cat' => '5'], ['filter_color' => 'red'], ['min_price' => '10'], ['fwp_size' => 'm'], ['query-0-page' => '2'], ['utm_source' => 'x', 'orderby' => 'price']] as $get) {
             $_GET = $get;
 
             $this->assertTrue(Util::isUnstoredQueryVariant(), http_build_query($get));

@@ -18,6 +18,12 @@ if (! function_exists('rocket_clean_domain')) {
         $GLOBALS['__rocket_domain'] = true;
     }
 }
+if (! function_exists('rocket_clean_home')) {
+    function rocket_clean_home()
+    {
+        $GLOBALS['__rocket_home'] = true;
+    }
+}
 
 /**
  * @covers \Genero\Sage\CacheTags\Invalidators\WpRocketCacheInvalidator
@@ -30,6 +36,7 @@ class TestMoreInvalidators extends WP_UnitTestCase
         parent::set_up();
         $GLOBALS['__rocket_files'] = null;
         $GLOBALS['__rocket_domain'] = false;
+        $GLOBALS['__rocket_home'] = false;
     }
 
     public function test_wprocket_cleans_the_given_urls(): void
@@ -49,6 +56,13 @@ class TestMoreInvalidators extends WP_UnitTestCase
         $this->assertTrue((new WpRocketCacheInvalidator)->flush());
         $this->assertTrue($GLOBALS['__rocket_domain']);
         $this->assertInstanceOf(ClearsStoreFirst::class, new WpRocketCacheInvalidator);
+    }
+
+    public function test_wprocket_cleans_home_url_with_rocket_clean_home(): void
+    {
+        $this->assertTrue((new WpRocketCacheInvalidator)->clear([home_url('/'), home_url('/about/')], ['post:1']));
+        $this->assertTrue($GLOBALS['__rocket_home']);
+        $this->assertSame([home_url('/about/')], $GLOBALS['__rocket_files']);
     }
 
     public function test_debug_invalidator_always_succeeds(): void

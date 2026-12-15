@@ -21,6 +21,8 @@ class Warmer
 {
     const OPTION = 'cachetags_warm_queue';
 
+    const LOCK_OPTION = 'cachetags_warm_lock';
+
     /** At most this many URLs wait; the oldest drop first. */
     const MAX_QUEUE = 20000;
 
@@ -73,50 +75,64 @@ class Warmer
     public static function run(int $seconds = 50, float $pause = 0.2, ?int $now = null): array
     {
         $now ??= time();
-        $deadline = microtime(true) + $seconds;
-        $queue = self::load();
-        $done = [];
-        $warmed = $failed = 0;
-        $stopped = null;
 
-        foreach ($queue as $url => $queuedAt) {
-            if (microtime(true) >= $deadline) {
-                break;
-            }
-            if ($queuedAt > $now - self::SETTLE) {
-                continue;
-            }
-            if (self::skips($url)) {
+        if (! self::acquireLock($now, max(60, $seconds + 60))) {
+            return ['warmed' => 0, 'failed' => 0, 'left' => self::count(), 'stopped' => 'another warmer run is in progress'];
+        }
+
+        try {
+            $deadline = microtime(true) + $seconds;
+            $queue = self::load();
+            $done = [];
+            $warmed = $failed = 0;
+            $stopped = null;
+
+            foreach ($queue as $url => $queuedAt) {
+                if (microtime(true) >= $deadline) {
+                    break;
+                }
+                if ($queuedAt > $now - self::SETTLE) {
+                    continue;
+                }
+                if (self::skips($url)) {
+                    $done[$url] = $queuedAt;
+
+                    continue;
+                }
+
+                $code = self::request($url);
+                if ($code === 0) {
+                    $stopped = 'the request failed';
+
+                    break;
+                }
+                if (in_array($code, [429, 502, 503, 504], true)) {
+                    $stopped = "the site answered {$code}";
+
+                    break;
+                }
                 $done[$url] = $queuedAt;
+                $code >= 200 && $code < 300 ? $warmed++ : $failed++;
 
-                continue;
+                if ($pause > 0) {
+                    usleep((int) ($pause * 1_000_000));
+                }
             }
 
-            $code = self::request($url);
-            if ($code === 429 || $code === 503) {
-                $stopped = "the site answered {$code}";
-
-                break;
+            // Purges may have queued more meanwhile: remove only what this run did,
+            // and not a URL queued again after it was taken.
+            $latest = self::load();
+            foreach ($done as $url => $queuedAt) {
+                if (($latest[$url] ?? null) === $queuedAt) {
+                    unset($latest[$url]);
+                }
             }
-            $done[$url] = $queuedAt;
-            $code >= 200 && $code < 400 ? $warmed++ : $failed++;
+            update_option(self::OPTION, $latest, false);
 
-            if ($pause > 0) {
-                usleep((int) ($pause * 1_000_000));
-            }
+            return ['warmed' => $warmed, 'failed' => $failed, 'left' => count($latest), 'stopped' => $stopped];
+        } finally {
+            self::releaseLock();
         }
-
-        // Purges may have queued more meanwhile: remove only what this run did,
-        // and not a URL queued again after it was taken.
-        $latest = self::load();
-        foreach ($done as $url => $queuedAt) {
-            if (($latest[$url] ?? null) === $queuedAt) {
-                unset($latest[$url]);
-            }
-        }
-        update_option(self::OPTION, $latest, false);
-
-        return ['warmed' => $warmed, 'failed' => $failed, 'left' => count($latest), 'stopped' => $stopped];
     }
 
     /** Whether a URL is left unwarmed. */
@@ -147,9 +163,35 @@ class Warmer
      */
     protected static function load(): array
     {
+        // Bypass L1 object cache so a long-running warmer sees URLs queued
+        // concurrently by web requests before writing back the trimmed queue.
+        wp_cache_delete(self::OPTION, 'options');
         $queue = get_option(self::OPTION, []);
 
         return is_array($queue) ? $queue : [];
+    }
+
+    protected static function acquireLock(int $now, int $ttl): bool
+    {
+        $expires = $now + $ttl;
+        if (add_option(self::LOCK_OPTION, $expires, '', false)) {
+            return true;
+        }
+
+        wp_cache_delete(self::LOCK_OPTION, 'options');
+        $existing = (int) get_option(self::LOCK_OPTION, 0);
+        if ($existing > $now) {
+            return false;
+        }
+
+        delete_option(self::LOCK_OPTION);
+
+        return add_option(self::LOCK_OPTION, $expires, '', false);
+    }
+
+    protected static function releaseLock(): void
+    {
+        delete_option(self::LOCK_OPTION);
     }
 
     /** The status code of a GET as an anonymous visitor's, 0 on failure. */

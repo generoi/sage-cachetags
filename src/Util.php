@@ -245,10 +245,14 @@ class Util
      * belongs at the edge.
      */
     const IGNORED_URL_PARAMS = [
-        // Campaign / click trackers (Google, Microsoft, Facebook, GA linker).
-        'utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'utm_id',
-        'gclid', 'gad_source', 'gbraid', 'wbraid', 'dclid', 'fbclid', 'msclkid', '_gl',
-        // Volatile WordPress per-request params.
+        // Campaign / click trackers (Google, Microsoft, Meta, TikTok, Pinterest, X,
+        // LinkedIn, Reddit, Snapchat, Yandex, Klaviyo, HubSpot, Matomo, Piwik, Mailchimp).
+        // Entries longer than 1 char ending in `_` match as a prefix.
+        'utm_', 'utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'utm_id',
+        'gclid', 'gad_source', 'gad_campaignid', 'gbraid', 'wbraid', 'gclsrc', 'dclid', 'srsltid',
+        'fbclid', 'msclkid', 'ttclid', 'epik', 'twclid', 'li_fat_id', 'rdt_cid', 'sclid', 'yclid',
+        'igshid', 'igsh', '_gl', '_kx', '_hsenc', 'hsa_', 'mtm_', 'pk_', 'mc_cid', 'mc_eid',
+        // Volatile WordPress / jQuery per-request params.
         '_wpnonce', '_',
     ];
 
@@ -256,7 +260,14 @@ class Util
     {
         global $wp;
 
-        $url = trailingslashit(home_url($wp->request));
+        $path = (string) ($wp->request ?? '');
+        $url = home_url($path);
+
+        // Preserve extensioned endpoints (e.g. wp-sitemap.xml, robots.txt, feed.json)
+        // without adding a trailing slash that doesn't match the cached request URI.
+        if ($path === '' || ! preg_match('/\.[a-z0-9]{1,5}$/i', $path)) {
+            $url = trailingslashit($url);
+        }
 
         // Store the actual requested URL — the variant a URL-keyed page cache
         // would key on — so a purge matches what was cached. Moot for Fastly
@@ -268,8 +279,8 @@ class Util
             return $url;
         }
 
-        $ignored = apply_filters('cachetags/url-ignored-params', self::IGNORED_URL_PARAMS);
-        $params = array_diff_key($_GET, array_flip($ignored));
+        $ignored = (array) apply_filters('cachetags/url-ignored-params', self::IGNORED_URL_PARAMS);
+        $params = self::filterIgnoredParams($_GET, $ignored);
 
         if (empty($params)) {
             return $url;
@@ -282,6 +293,49 @@ class Util
         // The url column is varchar(191); fall back to the path if the query
         // string overflows it, which also bounds pathological junk-param keys.
         return strlen($full) <= self::MAX_LENGTH ? $full : $url;
+    }
+
+    /**
+     * Strip exact and prefix-matched (`foo_`) ignored query parameters.
+     * A bare `_` is matched literally (jQuery cache buster), not as a prefix.
+     *
+     * @param  array<string, mixed>  $params
+     * @param  string[]  $ignored
+     * @return array<string, mixed>
+     */
+    protected static function filterIgnoredParams(array $params, array $ignored): array
+    {
+        $exact = [];
+        $prefixes = [];
+
+        foreach ($ignored as $entry) {
+            $entry = (string) $entry;
+            if (strlen($entry) > 1 && str_ends_with($entry, '_')) {
+                $prefixes[] = $entry;
+            } else {
+                $exact[$entry] = true;
+            }
+        }
+
+        $filtered = [];
+        foreach ($params as $key => $value) {
+            $keyStr = (string) $key;
+            if (isset($exact[$keyStr])) {
+                continue;
+            }
+            $matched = false;
+            foreach ($prefixes as $prefix) {
+                if (str_starts_with($keyStr, $prefix)) {
+                    $matched = true;
+                    break;
+                }
+            }
+            if (! $matched) {
+                $filtered[$key] = $value;
+            }
+        }
+
+        return $filtered;
     }
 
     /**
@@ -324,13 +378,13 @@ class Util
         }
 
         $ignored = (array) apply_filters('cachetags/url-ignored-params', self::IGNORED_URL_PARAMS);
-        $params = array_keys(array_diff_key($_GET, array_flip($ignored)));
+        $params = array_keys(self::filterIgnoredParams($_GET, $ignored));
         $publicQueryVars = $GLOBALS['wp']->public_query_vars ?? [];
         $renderParams = (array) apply_filters('cachetags/render-params', self::RENDER_PARAMS);
 
         foreach ($params as $param) {
             $param = (string) $param;
-            if (in_array($param, $publicQueryVars, true)) {
+            if (in_array($param, $publicQueryVars, true) || preg_match('/^query-\d+-page$/', $param)) {
                 return true;
             }
             foreach ($renderParams as $renderParam) {
@@ -374,7 +428,9 @@ class Util
             $chunk = $inProgressChunk ? $inProgressChunk.'&'.$part : $part;
             // If it exceeds the limit, begin a new chunk
             if (strlen($chunk) > $maxSize) {
-                $chunks[] = $inProgressChunk;
+                if ($inProgressChunk !== '') {
+                    $chunks[] = $inProgressChunk;
+                }
                 $chunk = $part;
             }
             $inProgressChunk = $chunk;

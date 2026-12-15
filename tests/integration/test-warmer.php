@@ -37,6 +37,7 @@ class TestWarmer extends WP_UnitTestCase
         // The store's flush is a TRUNCATE, which commits the test transaction,
         // so a queue can outlive its test's rollback.
         delete_option(Warmer::OPTION);
+        delete_option(Warmer::LOCK_OPTION);
         add_filter('pre_http_request', [$this, 'answer'], 10, 3);
         $prop = new ReflectionProperty(CacheTags::class, 'instance');
         $prop->setAccessible(true);
@@ -47,6 +48,7 @@ class TestWarmer extends WP_UnitTestCase
     {
         remove_filter('pre_http_request', [$this, 'answer'], 10);
         delete_option(Warmer::OPTION);
+        delete_option(Warmer::LOCK_OPTION);
         Warmer::$skip = [];
         $prop = new ReflectionProperty(CacheTags::class, 'instance');
         $prop->setAccessible(true);
@@ -130,7 +132,9 @@ class TestWarmer extends WP_UnitTestCase
     public function busyCodes(): iterable
     {
         yield '429' => [429];
+        yield '502' => [502];
         yield '503' => [503];
+        yield '504' => [504];
     }
 
     /**
@@ -149,10 +153,23 @@ class TestWarmer extends WP_UnitTestCase
 
     public function test_a_failing_page_is_counted_and_not_retried(): void
     {
-        $this->queueDue(['https://example.com/gone/']);
+        $this->queueDue(['https://example.com/gone/', 'https://example.com/moved/']);
         $this->codes['https://example.com/gone/'] = 500;
+        $this->codes['https://example.com/moved/'] = 301;
 
-        $this->assertSame(['warmed' => 0, 'failed' => 1, 'left' => 0, 'stopped' => null], $this->warm());
+        $this->assertSame(['warmed' => 0, 'failed' => 2, 'left' => 0, 'stopped' => null], $this->warm());
+    }
+
+    public function test_a_concurrent_run_is_skipped_while_locked(): void
+    {
+        $this->queueDue(['https://example.com/a/']);
+        add_option(Warmer::LOCK_OPTION, $this->now + 60, '', false);
+
+        $result = $this->warm();
+
+        $this->assertSame([], $this->requested());
+        $this->assertSame(1, $result['left']);
+        $this->assertNotNull($result['stopped']);
     }
 
     public function test_pages_queued_during_a_run_stay_queued(): void

@@ -2,6 +2,7 @@
 
 namespace Genero\Sage\CacheTags\Invalidators;
 
+use Genero\Sage\CacheTags\Actions\BaseTag;
 use Genero\Sage\CacheTags\Actions\Site;
 use Genero\Sage\CacheTags\CacheTags;
 use Genero\Sage\CacheTags\Contracts\Invalidator;
@@ -88,9 +89,17 @@ class CloudflareCacheInvalidator implements Invalidator
         if (count($tags) > (int) apply_filters('cachetags/cloudflare-bulk-purge-threshold', self::BULK_PURGE_THRESHOLD)) {
             // The tags are this site's (the Site action scopes them), so its own
             // site tag covers them; flush() would empty every site's cache.
-            return $this->hasAction(Site::class)
-                ? $this->purge($this->tagPayloads(Tag::toStrings(SiteTags::sites())))
-                : $this->flush();
+            if ($this->hasAction(Site::class)) {
+                return $this->purge($this->tagPayloads(Tag::toStrings(SiteTags::sites())));
+            }
+
+            // On a single-site install with BaseTag active, purging the base tag
+            // clears all WordPress pages while keeping static assets cached.
+            if (($baseTag = $this->baseTag()) !== null) {
+                return $this->purge($this->tagPayloads([$baseTag]));
+            }
+
+            return $this->flush();
         }
 
         return $this->purge($this->tagPayloads($tags));
@@ -322,6 +331,13 @@ class CloudflareCacheInvalidator implements Invalidator
         }
 
         return $cacheTags->hasAction($action);
+    }
+
+    protected function baseTag(): ?string
+    {
+        $action = CacheTags::getInstance()?->action(BaseTag::class);
+
+        return $action instanceof BaseTag ? $action->tag() : null;
     }
 
     /**

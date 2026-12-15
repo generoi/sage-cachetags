@@ -23,8 +23,35 @@ class WpRocketCacheInvalidator implements ClearsStoreFirst
             return true;
         }
 
-        // note that this recursively deletes all subpaths
-        rocket_clean_files($urls);
+        // rocket_clean_files() recursively deletes subdirectories, so passing
+        // the home URL would wipe the entire site cache. Handle the home URL
+        // with rocket_clean_home() when available.
+        $homeHost = strtolower((string) parse_url(home_url('/'), PHP_URL_HOST));
+        $homePath = rtrim((string) parse_url(home_url('/'), PHP_URL_PATH), '/');
+        $cleanHome = false;
+        $files = [];
+
+        foreach ($urls as $url) {
+            $host = strtolower((string) parse_url($url, PHP_URL_HOST));
+            $path = rtrim((string) parse_url($url, PHP_URL_PATH), '/');
+            $isHome = ($host === '' || $host === $homeHost) && $path === $homePath;
+
+            if ($isHome && function_exists('rocket_clean_home')) {
+                $cleanHome = true;
+
+                continue;
+            }
+
+            $files[] = $url;
+        }
+
+        if ($cleanHome) {
+            rocket_clean_home();
+        }
+
+        if ($files !== []) {
+            rocket_clean_files($files);
+        }
 
         return true;
     }

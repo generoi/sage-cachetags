@@ -15,8 +15,17 @@ class TestFastlyInvalidator extends WP_UnitTestCase
     public function set_up(): void
     {
         parent::set_up();
+        putenv('FASTLY_SERVICE_ID=svc-test');
+        putenv('FASTLY_API_KEY=secret-key');
         $this->requests = [];
         add_filter('pre_http_request', [$this, 'capture'], 10, 3);
+    }
+
+    public function tear_down(): void
+    {
+        putenv('FASTLY_SERVICE_ID');
+        putenv('FASTLY_API_KEY');
+        parent::tear_down();
     }
 
     public function capture($pre, $args, $url)
@@ -227,5 +236,42 @@ class TestFastlyInvalidator extends WP_UnitTestCase
 
         $invalidator->clear([], ['post:1']);
         $this->assertSame('1', $this->requests[1]['args']['headers']['fastly-soft-purge'] ?? null, 'the next purge is soft again');
+    }
+
+    public function test_without_configuration_nothing_is_sent_and_it_fails(): void
+    {
+        putenv('FASTLY_SERVICE_ID');
+        putenv('FASTLY_API_KEY');
+
+        $this->assertFalse((new FastlyCacheInvalidator)->clear([], ['post:1']));
+        $this->assertFalse((new FastlyCacheInvalidator)->flush());
+        $this->assertSame([], $this->requests);
+    }
+
+    public function test_parallel_dispatch_continues_remaining_windows_after_a_failure(): void
+    {
+        $invalidator = new class extends FastlyCacheInvalidator
+        {
+            public int $windows = 0;
+
+            protected function requestMultiple(array $requests): array
+            {
+                $this->windows++;
+                $code = $this->windows === 1 ? 500 : 200;
+
+                return array_map(function () use ($code) {
+                    $response = new Response;
+                    $response->status_code = $code;
+
+                    return $response;
+                }, $requests);
+            }
+        };
+
+        // 11 chunks (> MAX_CONCURRENT_PURGES = 10) → 2 windows.
+        $tags = array_map(fn ($i) => "post:{$i}", range(1, FastlyCacheInvalidator::MAX_KEYS_PER_PURGE * 11));
+
+        $this->assertFalse($invalidator->clear([], $tags));
+        $this->assertSame(2, $invalidator->windows, 'second window still runs despite first window failure');
     }
 }

@@ -42,8 +42,15 @@ class KinstaGroupCacheInvalidator extends KinstaCacheInvalidator
         // and a language home ("/sv/") the entire language, so those purge
         // exactly. Trailing slashes keep "/shop/" from also matching "/shopping/".
         $path = parse_url($url, PHP_URL_PATH) ?: '/';
+        $restPrefix = '/'.trim((string) (function_exists('rest_get_url_prefix') ? rest_get_url_prefix() : 'wp-json'), '/').'/';
 
-        return (rtrim($path, '/') === '' || $this->isExactUrl($url) ? 'single|' : 'group|').$key;
+        return (
+            rtrim($path, '/') === ''
+            || str_contains($path, $restPrefix)
+            || $this->isExactUrl($url)
+                ? 'single|'
+                : 'group|'
+        ).$key;
     }
 
     /**
@@ -61,6 +68,32 @@ class KinstaGroupCacheInvalidator extends KinstaCacheInvalidator
         if (function_exists('pll_languages_list') && function_exists('pll_home_url')) {
             foreach (pll_languages_list() as $language) {
                 $urls[] = pll_home_url($language);
+            }
+        }
+
+        // If posts or WooCommerce products are nested under the posts/shop page
+        // prefix (e.g. permalink structure `/blog/%postname%/` or product base
+        // `/shop/`), a `group|` purge on that page would wipe every item beneath it.
+        $postsPageId = (int) get_option('page_for_posts');
+        if ($postsPageId > 0) {
+            $postsUrl = get_permalink($postsPageId);
+            $postsPath = trim((string) parse_url((string) $postsUrl, PHP_URL_PATH), '/');
+            $permalinkStructure = trim((string) get_option('permalink_structure'), '/');
+            if ($postsUrl && $postsPath !== '' && str_starts_with($permalinkStructure, $postsPath.'/')) {
+                $urls[] = $postsUrl;
+            }
+        }
+
+        if (function_exists('wc_get_page_id')) {
+            $shopPageId = (int) wc_get_page_id('shop');
+            if ($shopPageId > 0) {
+                $shopUrl = get_permalink($shopPageId);
+                $shopPath = trim((string) parse_url((string) $shopUrl, PHP_URL_PATH), '/');
+                $wcPermalinks = (array) get_option('woocommerce_permalinks', []);
+                $productBase = trim((string) ($wcPermalinks['product_base'] ?? ''), '/');
+                if ($shopUrl && $shopPath !== '' && ($productBase === $shopPath || str_starts_with($productBase, $shopPath.'/'))) {
+                    $urls[] = $shopUrl;
+                }
             }
         }
 

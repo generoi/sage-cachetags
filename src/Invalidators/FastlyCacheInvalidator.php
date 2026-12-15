@@ -55,6 +55,10 @@ class FastlyCacheInvalidator implements Invalidator
             return true;
         }
 
+        if (! $this->serviceId || ! $this->apiKey) {
+            return false;
+        }
+
         // One request — the overwhelmingly common case — stays a simple blocking
         // call (and goes through the WP HTTP API).
         if (count($chunks) === 1) {
@@ -96,6 +100,8 @@ class FastlyCacheInvalidator implements Invalidator
      */
     protected function dispatchParallel(array $requests): bool
     {
+        $ok = true;
+
         // Bounded fan-out: at most MAX_CONCURRENT_PURGES in flight per window.
         foreach (array_chunk($requests, self::MAX_CONCURRENT_PURGES) as $window) {
             $pending = array_values($window);
@@ -112,7 +118,8 @@ class FastlyCacheInvalidator implements Invalidator
                     }
 
                     // Retry only the rate-limited chunks (re-sending the rest would
-                    // just spend more of the purge budget). Other failures are fatal.
+                    // just spend more of the purge budget). Other failures record
+                    // failure but let the remaining chunks/windows still run.
                     if ($response instanceof Response && $response->status_code === 429 && $attempt < self::MAX_PURGE_RETRIES) {
                         $retry[] = $pending[$i];
                         $retryAfter = (string) ($response->headers['retry-after'] ?? $retryAfter);
@@ -121,7 +128,7 @@ class FastlyCacheInvalidator implements Invalidator
                         continue;
                     }
 
-                    return false;
+                    $ok = false;
                 }
 
                 if ($retry === []) {
@@ -133,7 +140,7 @@ class FastlyCacheInvalidator implements Invalidator
             }
         }
 
-        return true;
+        return $ok;
     }
 
     /**
@@ -177,6 +184,10 @@ class FastlyCacheInvalidator implements Invalidator
 
     public function flush(): bool
     {
+        if (! $this->serviceId || ! $this->apiKey) {
+            return false;
+        }
+
         if ($this->hasAction(Site::class)) {
             $tags = Tag::toStrings(SiteTags::sites('any'));
 
@@ -241,7 +252,7 @@ class FastlyCacheInvalidator implements Invalidator
     {
         $args = [
             'headers' => [
-                'Fastly-Key' => Util::env('FASTLY_API_KEY'),
+                'Fastly-Key' => $this->apiKey ?? Util::env('FASTLY_API_KEY'),
                 // 'fastly-soft-purge' => '1',
                 'Accept' => 'application/json',
             ],
