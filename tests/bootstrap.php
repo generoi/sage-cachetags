@@ -63,8 +63,11 @@ tests_add_filter('muplugins_loaded', function (): void {
     })->run();
 });
 
-// Start up the WP testing environment.
+// Start up the WP testing environment. Buffer its startup banner so stdout is
+// not flushed before header-setting tests (TestLongUrl, TestShutdownSave).
+ob_start();
 require getenv('WP_PHPUNIT__DIR').'/includes/bootstrap.php';
+ob_end_clean();
 
 // Configure Polylang languages in the fresh test DB so pll_* works.
 if (function_exists('PLL') && PLL() && isset(PLL()->model)) {

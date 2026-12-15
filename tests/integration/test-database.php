@@ -61,7 +61,7 @@ class TestDatabase extends WP_UnitTestCase
             }
         };
 
-        delete_option(CreatesDatabaseTable::DB_VERSION_OPTION);
+        delete_option($migrator::DB_VERSION_OPTION);
 
         $migrator->upgradeTable();
         $this->assertSame(1, $migrator->existsChecks, 'checks once when option is absent and records current version');
