@@ -33,9 +33,19 @@ class CacheTags
     protected array $cacheTags = [];
 
     /**
+     * @var array<string, true>
+     */
+    protected array $seenCacheTags = [];
+
+    /**
      * @var Tag[]
      */
     protected array $purgeTags = [];
+
+    /**
+     * @var array<string, true>
+     */
+    protected array $seenPurgeTags = [];
 
     /** Send the queued purge hard even through soft invalidators. @see requireHardPurge() */
     protected bool $hardPurge = false;
@@ -100,11 +110,27 @@ class CacheTags
      */
     public function add(string|Tag|array ...$tags): void
     {
-        foreach (Tag::fromMany($tags) as $tag) {
-            $this->cacheTags[] = $tag;
+        if ($tags === []) {
+            return;
         }
 
-        $this->boundedTags = null;
+        if ($this->cacheTags === []) {
+            $this->seenCacheTags = [];
+        }
+
+        $added = false;
+        foreach (Tag::fromMany($tags) as $tag) {
+            $key = (string) $tag;
+            if (! isset($this->seenCacheTags[$key])) {
+                $this->seenCacheTags[$key] = true;
+                $this->cacheTags[] = $tag;
+                $added = true;
+            }
+        }
+
+        if ($added) {
+            $this->boundedTags = null;
+        }
     }
 
     /**
@@ -160,6 +186,25 @@ class CacheTags
 
         if ($limit <= 0 || $this->headerLength($tags) <= $limit) {
             return $tags;
+        }
+
+        $postIds = [];
+        $termIds = [];
+        foreach ($tags as $tag) {
+            if ($tag->type === 'post' && is_int($tag->id)) {
+                $postIds[] = $tag->id;
+            } elseif ($tag->type === 'term' && is_int($tag->id)) {
+                $termIds[] = $tag->id;
+            }
+        }
+
+        // Batch-prime post/term caches before collapse() so get_post_type() and
+        // get_term() don't execute N+1 queries at wp_footer on overflow pages.
+        if ($postIds !== [] && function_exists('_prime_post_caches')) {
+            _prime_post_caches(array_values(array_unique($postIds)), false, false);
+        }
+        if ($termIds !== [] && function_exists('_prime_term_caches')) {
+            _prime_term_caches(array_values(array_unique($termIds)), false);
         }
 
         $kept = [];
@@ -305,8 +350,20 @@ class CacheTags
      */
     public function clear(string|Tag|array ...$tags): void
     {
+        if ($tags === []) {
+            return;
+        }
+
+        if ($this->purgeTags === []) {
+            $this->seenPurgeTags = [];
+        }
+
         foreach (Tag::fromMany($tags) as $tag) {
-            $this->purgeTags[] = $tag;
+            $key = (string) $tag;
+            if (! isset($this->seenPurgeTags[$key])) {
+                $this->seenPurgeTags[$key] = true;
+                $this->purgeTags[] = $tag;
+            }
         }
     }
 
@@ -322,9 +379,14 @@ class CacheTags
 
     public function purgeQueued(): bool
     {
-        $tags = Tag::toStrings($this->resolveTags($this->purgeTags));
+        $queued = $this->purgeTags;
+        $this->purgeTags = [];
+        $this->seenPurgeTags = [];
+
         $hard = $this->hardPurge;
         $this->hardPurge = false;
+
+        $tags = Tag::toStrings($this->resolveTags($queued));
 
         if (empty($tags)) {
             return true;

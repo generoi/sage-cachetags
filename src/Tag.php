@@ -32,6 +32,8 @@ final class Tag implements \Stringable
      */
     const SCOPE_DIMENSIONS = ['network', 'site'];
 
+    private ?string $serialized = null;
+
     /**
      * @param  list<array{0: string, 1: int|string}>  $scopes  outer → inner
      */
@@ -169,6 +171,10 @@ final class Tag implements \Stringable
 
     public function __toString(): string
     {
+        if ($this->serialized !== null) {
+            return $this->serialized;
+        }
+
         $prefix = '';
         foreach ($this->scopes as [$dimension, $value]) {
             $prefix .= "{$dimension}:{$value}:";
@@ -180,7 +186,7 @@ final class Tag implements \Stringable
                 .($this->id !== null ? ":{$this->id}" : '')
                 .($this->qualifier !== null ? ":{$this->qualifier}" : '');
 
-        return $prefix.$body;
+        return $this->serialized = $prefix.$body;
     }
 
     /**
