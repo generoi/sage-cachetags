@@ -84,9 +84,7 @@ class AutoTag implements Action
             array_push($tags, ...$this->postTag($post, $cacheableIdsQuery));
         }
 
-        if ($tags !== []) {
-            $this->cacheTags->add($tags);
-        }
+        $this->cacheTags->add($tags);
 
         // Return the rows so the outer query short-circuits instead of running
         // a second time. $query->posts is already in the requested `fields`
