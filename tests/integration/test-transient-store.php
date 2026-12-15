@@ -55,6 +55,16 @@ class TestTransientStore extends WP_UnitTestCase
         $this->assertSame([], $store->get(['post:1']));
     }
 
+    public function test_option_is_not_autoloaded(): void
+    {
+        global $wpdb;
+        $store = new TransientStore;
+        $store->save(['post:1'], '/a/');
+
+        $autoload = $wpdb->get_var("SELECT autoload FROM {$wpdb->options} WHERE option_name = 'sage_cache_tags'");
+        $this->assertContains($autoload, ['no', 'off']);
+    }
+
     public function test_cachetag_store_is_a_header_only_passthrough(): void
     {
         $store = new CacheTagStore;

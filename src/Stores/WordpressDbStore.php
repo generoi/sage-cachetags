@@ -11,8 +11,17 @@ use Genero\Sage\CacheTags\Util;
 
 class WordpressDbStore implements InspectableStore, ListableStore, PrunableStore, Store
 {
-    /** Re-run a deadlocked save() this many times before giving up. */
+    /** Re-run a deadlocked / lock-timed-out write this many times before giving up. */
     const DEADLOCK_RETRIES = 2;
+
+    /** Max tags per INSERT batch to keep InnoDB lock sets bounded. */
+    const SAVE_CHUNK_SIZE = 200;
+
+    /** Max tags per SELECT WHERE tag IN (...) batch. */
+    const GET_CHUNK_SIZE = 200;
+
+    /** Max URLs per DELETE WHERE url IN (...) batch (avoids max_allowed_packet & wide locks). */
+    const CLEAR_CHUNK_SIZE = 500;
 
     /**
      * @param  string[]  $tags
@@ -35,43 +44,66 @@ class WordpressDbStore implements InspectableStore, ListableStore, PrunableStore
         sort($tags, SORT_STRING);
 
         global $wpdb;
-        $placeholders = implode(',', array_fill(0, count($tags), '(%s, %s)'));
-        $values = [];
-        foreach ($tags as $tag) {
-            $values[] = $tag;
-            $values[] = $url;
+        $now = gmdate('Y-m-d H:i:s');
+
+        foreach (array_chunk($tags, static::SAVE_CHUNK_SIZE) as $chunk) {
+            $placeholders = implode(',', array_fill(0, count($chunk), '(%s, %s, %s)'));
+            $values = [];
+            foreach ($chunk as $tag) {
+                $values[] = $tag;
+                $values[] = $url;
+                $values[] = $now;
+            }
+
+            // Upsert, refreshing created_at (UTC) so it tracks "last seen" — that's
+            // what makes pruning by it safe without deleting still-live entries.
+            // Refresh at most once a day so cache misses don't rewrite rows on
+            // every render.
+            $sql = $wpdb->prepare("
+                INSERT INTO `{$wpdb->prefix}cache_tags` (`tag`, `url`, `created_at`)
+                VALUES {$placeholders}
+                ON DUPLICATE KEY UPDATE created_at = IF(
+                    created_at < (%s - INTERVAL 1 DAY), %s, created_at
+                )
+            ", ...[...$values, $now, $now]);
+
+            if (! $this->writeWithRetry($sql)) {
+                return false;
+            }
         }
 
-        // Upsert, refreshing created_at so it tracks "last seen" — that's what
-        // makes pruning by it safe (a still-rendered URL keeps a fresh timestamp
-        // and survives GC; with INSERT IGNORE the timestamp never moved, so GC
-        // would have deleted live entries the edge still holds).
-        //
-        // But refresh at most once a day: bumping on every render would write the
-        // row on every cache miss and hammer the DB. When the row was seen within
-        // the last day the UPDATE sets created_at to itself — a no-op InnoDB skips
-        // (no write). GC TTLs are measured in weeks, so a day of slack is free.
-        $sql = $wpdb->prepare("
-            INSERT INTO `{$wpdb->prefix}cache_tags` (`tag`, `url`)
-            VALUES {$placeholders}
-            ON DUPLICATE KEY UPDATE created_at = IF(
-                created_at < (NOW() - INTERVAL 1 DAY), NOW(), created_at
-            )
-        ", ...$values);
+        return true;
+    }
 
-        // A deadlock can still happen against a purge's DELETE by url. InnoDB
-        // rolls the victim back, so the statement is safe to re-run; without the
-        // retry the page stays cached with no tags and no purge reaches it.
+    /**
+     * Execute a write query with retries on InnoDB deadlocks (1213) and lock
+     * wait timeouts (1205).
+     */
+    protected function writeWithRetry(string $sql): bool
+    {
+        global $wpdb;
+
         $attempt = 0;
         do {
             $result = $this->query($sql);
-        } while (
-            $result === false
-            && $attempt++ < static::DEADLOCK_RETRIES
-            && str_contains((string) $wpdb->last_error, 'Deadlock')
-        );
+            if ($result !== false) {
+                return true;
+            }
 
-        return $result !== false;
+            $error = (string) $wpdb->last_error;
+            $retryable = str_contains($error, 'Deadlock') || str_contains($error, 'Lock wait timeout');
+            if (! $retryable || $attempt >= static::DEADLOCK_RETRIES) {
+                return false;
+            }
+
+            $attempt++;
+            $this->backoff($attempt);
+        } while (true);
+    }
+
+    protected function backoff(int $attempt): void
+    {
+        usleep(random_int(5_000, 20_000) * $attempt);
     }
 
     /**
@@ -97,14 +129,22 @@ class WordpressDbStore implements InspectableStore, ListableStore, PrunableStore
         }
 
         global $wpdb;
-        $placeholders = implode(',', array_fill(0, count($tags), '%s'));
+        $seen = [];
 
-        $urls = $wpdb->get_col($wpdb->prepare("
-            SELECT DISTINCT url FROM `{$wpdb->prefix}cache_tags`
-            WHERE tag IN ({$placeholders})
-        ", ...$tags));
+        foreach (array_chunk(array_values(array_unique($tags)), static::GET_CHUNK_SIZE) as $chunk) {
+            $placeholders = implode(',', array_fill(0, count($chunk), '%s'));
 
-        return $urls;
+            $urls = $wpdb->get_col($wpdb->prepare("
+                SELECT DISTINCT url FROM `{$wpdb->prefix}cache_tags`
+                WHERE tag IN ({$placeholders})
+            ", ...$chunk));
+
+            foreach ($urls ?: [] as $url) {
+                $seen[$url] = true;
+            }
+        }
+
+        return array_keys($seen);
     }
 
     /**
@@ -125,15 +165,22 @@ class WordpressDbStore implements InspectableStore, ListableStore, PrunableStore
             return true;
         }
 
-        $placeholders = implode(',', array_fill(0, count($urls), '%s'));
+        $ok = true;
+        foreach (array_chunk(array_values(array_unique($urls)), static::CLEAR_CHUNK_SIZE) as $chunk) {
+            $placeholders = implode(',', array_fill(0, count($chunk), '%s'));
 
-        $result = $wpdb->query($wpdb->prepare("
-            DELETE FROM `{$wpdb->prefix}cache_tags`
-            WHERE `url` IN ({$placeholders})
-        ", ...$urls));
+            $sql = $wpdb->prepare("
+                DELETE FROM `{$wpdb->prefix}cache_tags`
+                WHERE `url` IN ({$placeholders})
+            ", ...$chunk);
 
-        // A 0-row delete (already cleared) is success, not failure.
-        return $result !== false;
+            // A 0-row delete (already cleared) is success, not failure.
+            if (! $this->writeWithRetry($sql)) {
+                $ok = false;
+            }
+        }
+
+        return $ok;
     }
 
     public function flush(): bool
@@ -149,31 +196,54 @@ class WordpressDbStore implements InspectableStore, ListableStore, PrunableStore
 
     /**
      * Garbage-collect rows last stored (created_at) before $olderThan, batched so
-     * a large prune doesn't hold a long lock. Safe because save() bumps created_at
-     * on every re-store, so a still-rendered URL keeps a fresh timestamp.
+     * a large prune doesn't hold a long lock. Uses two-step PK selection so InnoDB
+     * locks only the exact rows being deleted, bounded by $maxSeconds.
      *
      * @return int rows removed
      */
-    public function prune(DateTimeInterface $olderThan, int $batch = 1000): int
+    public function prune(DateTimeInterface $olderThan, int $batch = 1000, float $maxSeconds = 20.0): int
     {
         global $wpdb;
 
-        $cutoff = $olderThan->format('Y-m-d H:i:s');
+        $cutoff = gmdate('Y-m-d H:i:s', $olderThan->getTimestamp());
         $batch = max(1, $batch);
         $removed = 0;
+        $deadline = $maxSeconds > 0 ? microtime(true) + $maxSeconds : null;
 
         do {
-            $deleted = $wpdb->query($wpdb->prepare("
-                DELETE FROM `{$wpdb->prefix}cache_tags`
+            $ids = $wpdb->get_col($wpdb->prepare("
+                SELECT id FROM `{$wpdb->prefix}cache_tags`
                 WHERE created_at < %s
+                ORDER BY created_at
                 LIMIT %d
             ", $cutoff, $batch));
+
+            if (! empty($ids)) {
+                $idPlaceholders = implode(',', array_fill(0, count($ids), '%d'));
+                $deleted = $wpdb->query($wpdb->prepare("
+                    DELETE FROM `{$wpdb->prefix}cache_tags`
+                    WHERE id IN ({$idPlaceholders})
+                ", ...array_map('intval', $ids)));
+            } elseif (str_contains((string) $wpdb->last_error, "Unknown column 'id'")) {
+                // Legacy pre-v3 table without surrogate `id` PK.
+                $deleted = $wpdb->query($wpdb->prepare("
+                    DELETE FROM `{$wpdb->prefix}cache_tags`
+                    WHERE created_at < %s
+                    LIMIT %d
+                ", $cutoff, $batch));
+            } else {
+                break;
+            }
 
             if ($deleted === false) {
                 break;
             }
 
             $removed += $deleted;
+
+            if ($deadline !== null && microtime(true) >= $deadline) {
+                break;
+            }
         } while ($deleted === $batch);
 
         return $removed;
@@ -214,7 +284,7 @@ class WordpressDbStore implements InspectableStore, ListableStore, PrunableStore
         global $wpdb;
 
         $rows = $wpdb->get_results($wpdb->prepare("
-            SELECT tag, COUNT(DISTINCT url) AS urls
+            SELECT tag, COUNT(*) AS urls
             FROM `{$wpdb->prefix}cache_tags`
             GROUP BY tag
             ORDER BY urls DESC
@@ -232,7 +302,7 @@ class WordpressDbStore implements InspectableStore, ListableStore, PrunableStore
         global $wpdb;
 
         return $wpdb->get_col($wpdb->prepare("
-            SELECT DISTINCT tag FROM `{$wpdb->prefix}cache_tags` WHERE url = %s
+            SELECT tag FROM `{$wpdb->prefix}cache_tags` WHERE url = %s
         ", $url));
     }
 }

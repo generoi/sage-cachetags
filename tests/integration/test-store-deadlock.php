@@ -77,4 +77,45 @@ class TestStoreDeadlock extends WP_UnitTestCase
         $this->assertLessThan(strpos($sql, "'site:1'"), strpos($sql, "'archive:post'"));
         $this->assertLessThan(strpos($sql, "'site:1:post:2'"), strpos($sql, "'site:1'"));
     }
+
+    public function test_lock_wait_timeout_is_retried_and_clear_is_chunked(): void
+    {
+        $store = new class extends WordpressDbStore
+        {
+            const SAVE_CHUNK_SIZE = 2;
+
+            const CLEAR_CHUNK_SIZE = 2;
+
+            /** @var string[] */
+            public array $queries = [];
+
+            private int $failures = 1;
+
+            protected function backoff(int $attempt): void {}
+
+            protected function query(string $sql)
+            {
+                global $wpdb;
+                $this->queries[] = $sql;
+
+                if ($this->failures-- > 0) {
+                    $wpdb->last_error = 'Lock wait timeout exceeded; try restarting transaction';
+
+                    return false;
+                }
+
+                return parent::query($sql);
+            }
+        };
+
+        $this->assertTrue($store->save(['post:1', 'post:2', 'post:3'], '/a/'));
+        // Chunk 1 fails once + retries (2 queries), chunk 2 succeeds (1 query).
+        $this->assertCount(3, $store->queries);
+        $this->assertSame(['/a/'], $store->get(['post:3']));
+
+        $store->queries = [];
+        $this->assertTrue($store->clear(['/a/', '/b/', '/c/'], []));
+        $this->assertCount(2, $store->queries, '3 URLs cleared in 2 chunks of 2');
+        $this->assertSame([], $store->get(['post:1']));
+    }
 }

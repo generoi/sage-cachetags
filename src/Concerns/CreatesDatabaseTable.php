@@ -14,8 +14,9 @@ trait CreatesDatabaseTable
      *    instead of the wide varchar (tag, url) string, avoiding page splits on
      *    large stores. Built with raw SQL: dbDelta can't create an AUTO_INCREMENT
      *    primary key.
+     * 4: added KEY created_at for indexed prune() garbage collection.
      */
-    protected static int $databaseVersion = 3;
+    protected static int $databaseVersion = 4;
 
     const DB_VERSION_OPTION = 'cachetags_db_version';
 
@@ -35,10 +36,11 @@ trait CreatesDatabaseTable
             id bigint unsigned NOT NULL AUTO_INCREMENT,
             tag varchar(191) NOT NULL,
             url varchar(191) NOT NULL,
-            created_at datetime DEFAULT CURRENT_TIMESTAMP,
+            created_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY (id),
             UNIQUE KEY tag_url (tag, url),
-            KEY url (url)
+            KEY url (url),
+            KEY created_at (created_at)
         ) {$charsetCollate}";
     }
 

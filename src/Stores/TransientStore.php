@@ -3,7 +3,6 @@
 namespace Genero\Sage\CacheTags\Stores;
 
 use Genero\Sage\CacheTags\Contracts\Store;
-use Genero\Sage\CacheTags\Util;
 
 class TransientStore implements Store
 {
@@ -12,18 +11,24 @@ class TransientStore implements Store
      */
     public function save(array $tags, string $url): bool
     {
+        if (empty($tags)) {
+            return true;
+        }
+
         $transient = $this->getCache();
+        $changed = false;
 
         foreach ($tags as $tag) {
             if (! isset($transient[$tag])) {
                 $transient[$tag] = [];
             }
-            if (! in_array($url, $transient[$tag])) {
+            if (! in_array($url, $transient[$tag], true)) {
                 $transient[$tag][] = $url;
+                $changed = true;
             }
         }
 
-        return $this->saveCache($transient);
+        return $changed ? $this->saveCache($transient) : true;
     }
 
     /**
@@ -32,14 +37,19 @@ class TransientStore implements Store
      */
     public function get(array $tags): array
     {
-        $urls = array_filter(
-            $this->getCache(),
-            fn ($urls, $tag) => in_array($tag, $tags),
-            ARRAY_FILTER_USE_BOTH
-        );
-        $urls = array_values($urls);
+        if (empty($tags)) {
+            return [];
+        }
 
-        return array_values(array_unique(Util::flatten($urls)));
+        $matched = array_intersect_key($this->getCache(), array_flip($tags));
+        $seen = [];
+        foreach ($matched as $tagUrls) {
+            foreach ($tagUrls as $url) {
+                $seen[$url] = true;
+            }
+        }
+
+        return array_keys($seen);
     }
 
     /**
@@ -48,16 +58,34 @@ class TransientStore implements Store
      */
     public function clear(array $urls, array $tags): bool
     {
-        $transient = array_map(
-            fn ($tagUrls) => array_diff($tagUrls, $urls),
-            $this->getCache()
-        );
-        $transient = array_filter(
-            $transient,
-            fn ($tagUrls) => ! empty($tagUrls)
-        );
+        if (empty($urls)) {
+            return true;
+        }
 
-        return $this->saveCache($transient);
+        $current = $this->getCache();
+        if (empty($current)) {
+            return true;
+        }
+
+        $urlLookup = array_flip($urls);
+        $transient = [];
+        $changed = false;
+
+        foreach ($current as $tag => $tagUrls) {
+            $remaining = [];
+            foreach ($tagUrls as $url) {
+                if (isset($urlLookup[$url])) {
+                    $changed = true;
+                } else {
+                    $remaining[] = $url;
+                }
+            }
+            if ($remaining !== []) {
+                $transient[$tag] = $remaining;
+            }
+        }
+
+        return $changed ? $this->saveCache($transient) : true;
     }
 
     public function flush(): bool
@@ -74,7 +102,7 @@ class TransientStore implements Store
      */
     protected function getCache(): array
     {
-        return get_option('sage_cache_tags', []);
+        return (array) get_option('sage_cache_tags', []);
     }
 
     /**
@@ -82,12 +110,7 @@ class TransientStore implements Store
      */
     protected function saveCache(array $value): bool
     {
-        // update_option returns false when the value is unchanged — a no-op
-        // write is success, not failure.
-        if ($value === $this->getCache()) {
-            return true;
-        }
-
-        return update_option('sage_cache_tags', $value);
+        // Never autoload the cache-tags store into alloptions on every WP request.
+        return update_option('sage_cache_tags', $value, false);
     }
 }
