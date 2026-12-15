@@ -82,8 +82,10 @@ class Util
     public static function isCacheableRequest(): bool
     {
         // Previews render unsaved content; the admin bar bakes per-user chrome
-        // into the HTML. Never cache either — not overridable.
-        if (is_preview() || is_admin_bar_showing()) {
+        // into the HTML; a post-password cookie unlocks password-protected
+        // content for this visitor only. Never cache any of these — not
+        // overridable.
+        if (is_preview() || is_admin_bar_showing() || self::hasPostPasswordCookie()) {
             return false;
         }
 
@@ -98,6 +100,22 @@ class Util
         // priority (<10); the response vetoes (cart, forms) run at the default
         // priority and so always have the final say.
         return (bool) apply_filters('cachetags/cacheable', ! is_user_logged_in());
+    }
+
+    /**
+     * Whether the request carries a WordPress post-password cookie
+     * (`wp-postpass_*`), which unlocks password-protected content for this
+     * visitor only.
+     */
+    protected static function hasPostPasswordCookie(): bool
+    {
+        foreach ($_COOKIE as $name => $value) {
+            if (is_string($name) && str_starts_with($name, 'wp-postpass_') && $value !== '' && $value !== null) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

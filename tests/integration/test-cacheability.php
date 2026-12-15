@@ -40,6 +40,31 @@ class TestCacheability extends WP_UnitTestCase
         $this->assertFalse(Util::isCacheableRequest());
     }
 
+    public function test_post_password_cookie_request_is_never_cacheable(): void
+    {
+        $cookie = 'wp-postpass_'.COOKIEHASH;
+        $_COOKIE[$cookie] = 'hashed-password';
+        add_filter('cachetags/cacheable', '__return_true'); // even if a filter says yes
+
+        try {
+            $this->assertFalse(Util::isCacheableRequest());
+        } finally {
+            unset($_COOKIE[$cookie]);
+        }
+    }
+
+    public function test_empty_post_password_cookie_does_not_block_caching(): void
+    {
+        $cookie = 'wp-postpass_'.COOKIEHASH;
+        $_COOKIE[$cookie] = '';
+
+        try {
+            $this->assertTrue(Util::isCacheableRequest());
+        } finally {
+            unset($_COOKIE[$cookie]);
+        }
+    }
+
     public function test_logged_in_is_not_cacheable_by_default(): void
     {
         wp_set_current_user(self::factory()->user->create(['role' => 'subscriber']));
