@@ -31,6 +31,15 @@ if (! function_exists('wpsc_delete_files')) {
         return true;
     }
 }
+if (! function_exists('prune_super_cache')) {
+    function prune_super_cache($directory, $force = false, $rename = false)
+    {
+        $GLOBALS['__wpsc_prune_calls'][] = [$directory, $force, $rename];
+        $GLOBALS['__wpsc_flush'] = true;
+
+        return $GLOBALS['__wpsc_prune_return'] ?? 0;
+    }
+}
 if (! function_exists('get_supercache_dir')) {
     function get_supercache_dir()
     {
@@ -50,6 +59,8 @@ class TestInvalidators extends WP_UnitTestCase
         $GLOBALS['__sg_calls'] = [];
         $GLOBALS['__wpsc_url_calls'] = [];
         $GLOBALS['__wpsc_delete_files_calls'] = [];
+        $GLOBALS['__wpsc_prune_calls'] = [];
+        $GLOBALS['__wpsc_prune_return'] = 0;
         $GLOBALS['__wpsc_supercache_dir'] = '/tmp/supercache';
         $GLOBALS['__wpsc_flush'] = false;
         unset($GLOBALS['cache_rebuild_files']);
@@ -81,6 +92,36 @@ class TestInvalidators extends WP_UnitTestCase
 
         $this->assertTrue($invalidator->flush());
         $this->assertTrue($GLOBALS['__wpsc_flush']);
+        $this->assertSame([['/tmp/supercache', true, false]], $GLOBALS['__wpsc_prune_calls']);
+    }
+
+    public function test_supercache_disables_query_string_storage(): void
+    {
+        new SuperCacheInvalidator;
+
+        $this->assertFalse(apply_filters('cachetags/store-query-string', true));
+    }
+
+    public function test_supercache_bulk_flushes_over_the_threshold(): void
+    {
+        add_filter('cachetags/supercache-bulk-purge-threshold', fn () => 2);
+
+        $invalidator = new SuperCacheInvalidator;
+
+        $this->assertTrue($invalidator->clear(['/a/', '/b/', '/c/'], ['page']));
+        $this->assertSame([], $GLOBALS['__wpsc_url_calls']);
+        $this->assertSame([['/tmp/supercache', true, false]], $GLOBALS['__wpsc_prune_calls']);
+    }
+
+    public function test_supercache_ignores_query_string_urls_when_counting_toward_threshold(): void
+    {
+        add_filter('cachetags/supercache-bulk-purge-threshold', fn () => 2);
+
+        $invalidator = new SuperCacheInvalidator;
+
+        $this->assertTrue($invalidator->clear(['/a/', '/b/', '/?s=1', '/?s=2'], ['post:1']));
+        $this->assertSame(['/a/', '/b/'], $GLOBALS['__wpsc_url_calls']);
+        $this->assertSame([], $GLOBALS['__wpsc_prune_calls']);
     }
 
     public function test_supercache_skips_query_string_urls(): void

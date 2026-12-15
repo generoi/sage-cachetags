@@ -7,24 +7,69 @@ use Genero\Sage\CacheTags\Contracts\ClearsStoreFirst;
 class SuperCacheInvalidator implements ClearsStoreFirst
 {
     /**
+     * Above this many URLs, flush the supercache directory recursively in one
+     * pass instead of deleting each URL one-by-one (which risks hitting
+     * `max_execution_time` mid-loop after `ClearsStoreFirst` has already
+     * emptied `wp_cache_tags`). Override with
+     * `cachetags/supercache-bulk-purge-threshold` (0 disables bulk flushing).
+     */
+    const DEFAULT_BULK_PURGE_THRESHOLD = 500;
+
+    public function __construct()
+    {
+        // WP Super Cache never caches query-string URLs (and clear() skips
+        // them), so store only bare paths to keep the store lean.
+        if (function_exists('add_filter')) {
+            \add_filter('cachetags/store-query-string', '__return_false');
+        }
+    }
+
+    /**
      * @param  string[]  $urls
      * @param  string[]  $tags
      */
     public function clear(array $urls, array $tags): bool
     {
+        $cacheableUrls = array_values(array_filter($urls, fn (string $url): bool => ! str_contains($url, '?')));
+        if ($cacheableUrls === []) {
+            return true;
+        }
+
+        $threshold = function_exists('apply_filters')
+            ? (int) \apply_filters('cachetags/supercache-bulk-purge-threshold', self::DEFAULT_BULK_PURGE_THRESHOLD)
+            : self::DEFAULT_BULK_PURGE_THRESHOLD;
+
+        if ($threshold > 0 && count($cacheableUrls) > $threshold) {
+            return $this->flush();
+        }
+
         // WP Super Cache never caches URLs with a query string, and
         // wpsc_delete_url_cache() returns false for them. There is nothing to
         // delete, so skip them instead of failing the whole purge.
         return array_reduce(
-            $urls,
-            fn ($result, $url) => str_contains($url, '?') || $this->clearUrl($url) ? $result : false,
+            $cacheableUrls,
+            fn ($result, $url) => $this->clearUrl($url) ? $result : false,
             true
         );
     }
 
     public function flush(): bool
     {
-        return \wpsc_delete_files(\get_supercache_dir());
+        $dir = \get_supercache_dir();
+        if (! is_string($dir) || $dir === '') {
+            return false;
+        }
+
+        // wpsc_delete_files() only deletes direct files in $dir and never
+        // recurses into subpage directories. prune_super_cache($dir, true)
+        // recursively removes every cached subpage for the current blog.
+        if (function_exists('prune_super_cache')) {
+            $result = \prune_super_cache($dir, true);
+
+            return $result !== false || ! is_dir($dir);
+        }
+
+        return (bool) \wpsc_delete_files($dir);
     }
 
     protected function clearUrl(string $url): bool
