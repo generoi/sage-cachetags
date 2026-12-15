@@ -24,10 +24,21 @@ if (! function_exists('wpsc_delete_url_cache')) {
 }
 
 if (! function_exists('wpsc_delete_files')) {
-    function wpsc_delete_files($dir)
+    function wpsc_delete_files($dir, $delete = true)
     {
         return true;
     }
+}
+
+if (! function_exists('prune_super_cache')) {
+    function prune_super_cache($directory, $force = false, $rename = false)
+    {
+        return 0;
+    }
+}
+
+if (! function_exists('wp_cache_clear_cache')) {
+    function wp_cache_clear_cache($blog_id = 0) {}
 }
 
 if (! function_exists('get_supercache_dir')) {
