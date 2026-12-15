@@ -54,6 +54,10 @@ abstract class RestTestCase extends WP_UnitTestCase
             $prop->setValue($this->cacheTags, []);
         }
 
+        $prop = $reflection->getProperty('boundedTags');
+        $prop->setAccessible(true);
+        $prop->setValue($this->cacheTags, null);
+
         $prop = $reflection->getProperty('hardPurge');
         $prop->setAccessible(true);
         $prop->setValue($this->cacheTags, false);
