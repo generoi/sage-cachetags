@@ -112,8 +112,7 @@ class WooCommerce implements Action
         }
 
         if ($after->post_title !== $before->post_title || $after->post_date !== $before->post_date || $after->menu_order !== $before->menu_order) {
-            $archiveTags = (array) \apply_filters('cachetags/post-archive-tags', CoreTags::archive('product'), $after);
-            $this->cacheTags->clear($archiveTags);
+            $this->clearProductListings($postId);
         }
     }
 
@@ -197,7 +196,14 @@ class WooCommerce implements Action
             return;
         }
 
-        if ($taxonomy !== 'product_visibility' && ! CoreTags::isCacheableTaxonomy($taxonomy)) {
+        // Allow product_visibility and global attributes (pa_*, which are
+        // non-public by default unless archives are enabled) alongside cacheable
+        // taxonomies, while skipping internal taxonomies like product_type.
+        if (
+            $taxonomy !== 'product_visibility'
+            && ! str_starts_with($taxonomy, 'pa_')
+            && ! CoreTags::isCacheableTaxonomy($taxonomy)
+        ) {
             return;
         }
 

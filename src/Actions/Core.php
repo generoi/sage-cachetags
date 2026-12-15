@@ -41,12 +41,13 @@ class Core implements Action
     protected array $termsBeforeEdit = [];
 
     /**
-     * Per-request map of nav menu links loaded in one query instead of running
-     * wp_get_associated_nav_menu_items() (unindexed wp_postmeta JOIN) per post.
+     * Per-request map of nav menu links per blog ID, loaded in one query instead
+     * of running wp_get_associated_nav_menu_items() (unindexed wp_postmeta JOIN)
+     * per post.
      *
-     * @var array{post_type: array<int, array<int, true>>, taxonomy: array<string, array<int, array<int, true>>>}|null
+     * @var array<int, array{post_type: array<int, array<int, true>>, taxonomy: array<string, array<int, array<int, true>>>}>
      */
-    protected ?array $linkedMenusMap = null;
+    protected array $linkedMenusMap = [];
 
     public function __construct(protected CacheTags $cacheTags) {}
 
@@ -85,6 +86,8 @@ class Core implements Action
         \add_action('wp_update_nav_menu', [$this, 'onMenuUpdate']);
         \add_action('wp_delete_nav_menu', [$this, 'onMenuDelete']);
         \add_action('wp_update_nav_menu_item', [$this, 'onMenuUpdate']);
+        \add_action('save_post_nav_menu_item', [$this, 'resetLinkedMenusMap']);
+        \add_action('deleted_post', [$this, 'onPostDeleted']);
         \add_action('post_updated', [$this, 'onMenuLinkedPostUpdate'], 10, 3);
         \add_action('transition_post_status', [$this, 'onMenuLinkedScheduledPublish'], 10, 3);
         \add_action('before_delete_post', [$this, 'onMenuLinkedPostDelete']);
@@ -444,7 +447,7 @@ class Core implements Action
         }
 
         if ($post->post_type === 'nav_menu_item') {
-            $this->linkedMenusMap = null;
+            $this->resetLinkedMenusMap();
 
             return;
         }
@@ -481,7 +484,9 @@ class Core implements Action
 
     /**
      * `term:{id}:full` tags for every cacheable term currently attached to
-     * $post, including ancestor terms for hierarchical taxonomies.
+     * $post, including ancestor terms for hierarchical taxonomies. Also clears
+     * `taxonomy:{tax}` / `taxonomy:{tax}:any` when a term crosses the empty
+     * boundary (`count <= 1`) so `hide_empty=true` taxonomy listings refresh.
      *
      * @return Tag[]
      */
@@ -493,24 +498,57 @@ class Core implements Action
         );
 
         $termIds = [];
+        $tags = [];
         foreach ($taxonomies as $taxonomy) {
             $terms = get_the_terms($post, $taxonomy);
             if (! is_array($terms)) {
                 continue;
             }
 
-            $hierarchical = is_taxonomy_hierarchical($taxonomy);
+            $crossedEmptyBoundary = false;
+            $taxonomyTermIds = [];
             foreach ($terms as $term) {
-                $termIds[] = (int) $term->term_id;
-                if ($hierarchical && $term->parent) {
-                    foreach (get_ancestors((int) $term->term_id, $taxonomy, 'taxonomy') as $ancestorId) {
-                        $termIds[] = (int) $ancestorId;
-                    }
+                $taxonomyTermIds[] = (int) $term->term_id;
+                if ((int) $term->count <= 1) {
+                    $crossedEmptyBoundary = true;
                 }
+            }
+
+            array_push($termIds, ...$this->termIdsWithAncestors($taxonomyTermIds, $taxonomy));
+
+            if ($crossedEmptyBoundary) {
+                array_push($tags, ...CoreTags::taxonomy($taxonomy), ...CoreTags::anyTerm($taxonomy));
             }
         }
 
-        return $termIds ? CoreTags::termPages(array_values(array_unique($termIds))) : [];
+        if ($termIds !== []) {
+            array_push($tags, ...CoreTags::termPages(array_values(array_unique($termIds))));
+        }
+
+        return $tags;
+    }
+
+    /**
+     * Expand term IDs with their hierarchical ancestors (parent categories/terms
+     * include child posts by default in WP_Tax_Query).
+     *
+     * @param  int[]  $termIds
+     * @return int[]
+     */
+    protected function termIdsWithAncestors(array $termIds, string $taxonomy): array
+    {
+        if ($termIds === [] || ! is_taxonomy_hierarchical($taxonomy)) {
+            return $termIds;
+        }
+
+        $expanded = $termIds;
+        foreach ($termIds as $termId) {
+            foreach (get_ancestors($termId, $taxonomy, 'taxonomy') as $ancestorId) {
+                $expanded[] = (int) $ancestorId;
+            }
+        }
+
+        return array_values(array_unique($expanded));
     }
 
     /**
@@ -662,29 +700,43 @@ class Core implements Action
             return;
         }
 
-        // Resolve term_taxonomy_ids → term_ids in a single query: $terms can be
+        // Resolve term_taxonomy_ids → terms in a single query: $terms can be
         // slugs/names (which CoreTags would mis-format as term:0), and the
         // REMOVED terms must be purged too so a reassigned post's old term
         // archive isn't left stale.
         $taxonomyIds = array_values(array_unique([...$added, ...$removed]));
-        $termIds = $taxonomyIds ? get_terms([
+        $resolvedTerms = $taxonomyIds ? get_terms([
             'taxonomy' => $taxonomy,
             'term_taxonomy_id' => $taxonomyIds,
             'hide_empty' => false,
-            'fields' => 'ids',
             // Polylang filters term queries by the current language otherwise,
             // dropping another language's terms set on the object.
             'lang' => '',
         ]) : [];
-        if (! is_array($termIds)) {
-            $termIds = [];
+
+        $termIds = [];
+        $crossedEmptyBoundary = false;
+        if (is_array($resolvedTerms)) {
+            foreach ($resolvedTerms as $term) {
+                if (! $term instanceof WP_Term) {
+                    continue;
+                }
+                $termIds[] = (int) $term->term_id;
+                if ((int) $term->count <= 1) {
+                    $crossedEmptyBoundary = true;
+                }
+            }
         }
 
-        // Clear the term pages but not the regular term tags since values
-        // haven't changed.
+        // Clear the term pages (including hierarchical ancestors) but not
+        // regular term tags since term values themselves haven't changed.
         $cacheTags = [
-            ...CoreTags::termPages($termIds),
+            ...CoreTags::termPages($this->termIdsWithAncestors($termIds, $taxonomy)),
         ];
+
+        if ($crossedEmptyBoundary) {
+            array_push($cacheTags, ...CoreTags::taxonomy($taxonomy), ...CoreTags::anyTerm($taxonomy));
+        }
 
         // If it was set on a post, clear the post as well, and with a
         // %category%-style permalink the menus linking to its now-changed URL.
@@ -719,8 +771,12 @@ class Core implements Action
      * The first argument is a meta id for added/updated_post_meta but an array
      * of ids for deleted_post_meta; it is unused either way.
      */
-    public function onPostMetaUpdate($metaId, int $objectId, string $metaKey): void
+    public function onPostMetaUpdate($metaId, ?int $objectId, string $metaKey): void
     {
+        if (! $objectId) {
+            return;
+        }
+
         // Fast string check before post lookups (skips >50% of calls: _edit_lock,
         // ACF _field keys, Yoast, WC internal keys) unless a custom filter needs it.
         if (! CoreTags::isCacheablePostMeta($metaKey, $objectId)) {
@@ -789,8 +845,12 @@ class Core implements Action
     /**
      * When term meta is added, updated or deleted, clear the term.
      */
-    public function onTermMetaUpdate($metaId, int $termId, string $metaKey): void
+    public function onTermMetaUpdate($metaId, ?int $termId, string $metaKey): void
     {
+        if (! $termId) {
+            return;
+        }
+
         if (! CoreTags::isCacheableTermMeta($metaKey, $termId)) {
             return;
         }
@@ -830,7 +890,7 @@ class Core implements Action
      */
     public function onMenuUpdate(int $menuId): void
     {
-        $this->linkedMenusMap = null;
+        $this->resetLinkedMenusMap();
 
         if (! $menuId) {
             return;
@@ -847,7 +907,7 @@ class Core implements Action
      */
     public function onMenuDelete(int $menuId): void
     {
-        $this->linkedMenusMap = null;
+        $this->resetLinkedMenusMap();
 
         if ($menuId) {
             $this->cacheTags->clear(Tag::menu($menuId));
@@ -1068,13 +1128,26 @@ class Core implements Action
         return array_map(fn (int $menuId) => Tag::menu($menuId), $menuIds);
     }
 
+    public function onPostDeleted(int $postId, ?WP_Post $post = null): void
+    {
+        if (! $post || $post->post_type === 'nav_menu_item') {
+            $this->resetLinkedMenusMap();
+        }
+    }
+
+    public function resetLinkedMenusMap(): void
+    {
+        unset($this->linkedMenusMap[get_current_blog_id()]);
+    }
+
     /**
      * @return array{post_type: array<int, array<int, true>>, taxonomy: array<string, array<int, array<int, true>>>}
      */
     protected function loadLinkedMenusMap(): array
     {
-        if ($this->linkedMenusMap !== null) {
-            return $this->linkedMenusMap;
+        $blogId = get_current_blog_id();
+        if (isset($this->linkedMenusMap[$blogId])) {
+            return $this->linkedMenusMap[$blogId];
         }
 
         global $wpdb;
@@ -1115,7 +1188,7 @@ class Core implements Action
             }
         }
 
-        return $this->linkedMenusMap = $map;
+        return $this->linkedMenusMap[$blogId] = $map;
     }
 
     public function onUserDelete(int $userId, ?int $reassign, WP_User $user): void

@@ -169,7 +169,44 @@ class Polylang implements Action
         }
 
         $post = get_post($objectId);
-        if ($post instanceof WP_Post && $this->isPublic($post) && Core::isPermalinkTaxonomy($taxonomy, $post->post_type)) {
+        if (! $post instanceof WP_Post || ! $this->isPublic($post)) {
+            return;
+        }
+
+        // Changing a listed post's language (including draft(en) -> publish(fi)
+        // where Polylang assigns the new language on save_post, after
+        // transition_post_status already fired) must purge both old and new
+        // language archives.
+        if (
+            $taxonomy === 'language'
+            && CoreTags::isCacheablePostType($post->post_type)
+            && pll_is_translated_post_type($post->post_type)
+        ) {
+            $changedTtIds = array_values(array_unique([...$added, ...$removed]));
+            $langTerms = $changedTtIds ? get_terms([
+                'taxonomy' => 'language',
+                'term_taxonomy_id' => $changedTtIds,
+                'hide_empty' => false,
+                'lang' => '',
+            ]) : [];
+
+            $archiveTags = [];
+            if (is_array($langTerms)) {
+                foreach ($langTerms as $term) {
+                    if ($term instanceof WP_Term && $term->slug !== '') {
+                        $archiveTags[] = Tag::archive($post->post_type)->qualify($term->slug);
+                    }
+                }
+            }
+
+            if ($archiveTags !== []) {
+                $this->cacheTags->clear($archiveTags);
+            }
+
+            return;
+        }
+
+        if (Core::isPermalinkTaxonomy($taxonomy, $post->post_type)) {
             $this->clearPostGroup($post);
         }
     }
@@ -531,7 +568,7 @@ class Polylang implements Action
     public function onPostDelete(int $postId): void
     {
         $post = get_post($postId);
-        if ($post instanceof WP_Post) {
+        if ($post instanceof WP_Post && $this->isPublic($post)) {
             $this->clearLanguageArchives($post);
         }
     }
@@ -553,6 +590,10 @@ class Polylang implements Action
 
         $lang = pll_get_post_language($post->ID);
         $languages = $lang ? [$lang] : (function_exists('pll_languages_list') ? pll_languages_list() : []);
+
+        if ($languages === []) {
+            return $tags;
+        }
 
         return array_map(
             fn (string $language) => Tag::archive($post->post_type)->qualify($language),

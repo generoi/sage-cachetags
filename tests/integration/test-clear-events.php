@@ -266,6 +266,8 @@ class TestClearEvents extends RestTestCase
         $parentId = self::factory()->category->create();
         $childId = self::factory()->category->create(['parent' => $parentId]);
         $unrelatedId = self::factory()->category->create();
+        // Seed an already-published post so $childId is non-empty (count > 1 after second publish).
+        self::factory()->post->create(['post_status' => 'publish', 'post_category' => [$childId]]);
         $postId = self::factory()->post->create(['post_status' => 'draft', 'post_category' => [$childId]]);
         $this->resetCacheTags();
 
@@ -278,7 +280,35 @@ class TestClearEvents extends RestTestCase
         $this->assertContains("term:{$childId}:full", $tags);
         $this->assertContains("term:{$parentId}:full", $tags, 'ancestor term page cleared too');
         $this->assertNotContains("term:{$unrelatedId}:full", $tags);
-        $this->assertNotContains('taxonomy:category', $tags, 'does not wipe unrelated category archives');
+        $this->assertNotContains('taxonomy:category', $tags, 'does not wipe unrelated category archives for non-empty term');
+    }
+
+    public function test_publishing_first_post_in_empty_term_clears_taxonomy_and_direct_publish_clears_ancestors(): void
+    {
+        $parentId = self::factory()->category->create();
+        $emptyChildId = self::factory()->category->create(['parent' => $parentId]);
+        $this->resetCacheTags();
+
+        // Direct create-and-publish attaches terms after transition_post_status;
+        // onTermSet() must expand ancestors and clear taxonomy listings when the
+        // term crosses the empty boundary (0 -> 1).
+        $postId = self::factory()->post->create(['post_status' => 'publish', 'post_category' => [$emptyChildId]]);
+
+        $tags = $this->queuedPurgeTags();
+        $this->assertContains("post:{$postId}", $tags);
+        $this->assertContains("term:{$emptyChildId}:full", $tags);
+        $this->assertContains("term:{$parentId}:full", $tags, 'ancestor term page cleared via onTermSet()');
+        $this->assertContains('taxonomy:category', $tags, 'hide_empty taxonomy listings refresh on 0 -> 1');
+        $this->assertContains('taxonomy:category:any', $tags);
+    }
+
+    public function test_bulk_delete_post_meta_by_key_does_not_throw(): void
+    {
+        $postId = self::factory()->post->create(['post_status' => 'publish']);
+        add_post_meta($postId, 'custom_bulk_key', 'value');
+        $this->resetCacheTags();
+
+        $this->assertTrue(delete_post_meta_by_key('custom_bulk_key'));
     }
 
     public function test_noisy_post_and_term_meta_do_not_purge(): void
