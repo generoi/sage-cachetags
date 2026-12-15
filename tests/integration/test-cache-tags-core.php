@@ -184,7 +184,25 @@ class TestCacheTagsCore extends WP_UnitTestCase
 
         $cacheTags->clear(['post:2']);
         $cacheTags->purgeQueued();
-        $this->assertCount(1, $soft->clearedWith, 'the next purge is soft again');
+        $this->assertSame([[[], ['post:2']]], $soft->clearedWith, 'the next purge is soft and contains only newly queued tags');
+
+        // A second purgeQueued() with nothing new queued is a no-op (does not re-purge).
+        $this->assertTrue($cacheTags->purgeQueued());
+        $this->assertCount(1, $soft->clearedWith);
+    }
+
+    public function test_add_and_clear_dedupe_queued_tags_at_insert_time(): void
+    {
+        $cacheTags = $this->make(new RecordingStore, []);
+
+        $cacheTags->add('post:1', 'post:1', ['post:1', 'post:2']);
+        $cacheTags->clear('post:5', 'post:5', ['post:5', 'post:6']);
+
+        $cacheRef = new ReflectionProperty($cacheTags, 'cacheTags');
+        $purgeRef = new ReflectionProperty($cacheTags, 'purgeTags');
+
+        $this->assertCount(2, $cacheRef->getValue($cacheTags));
+        $this->assertCount(2, $purgeRef->getValue($cacheTags));
     }
 
     public function test_a_failed_purge_fires_purge_failed(): void

@@ -144,15 +144,24 @@ class Util
     public static function flatten(array $array): array
     {
         $result = [];
+        self::flattenInto($array, $result);
+
+        return $result;
+    }
+
+    /**
+     * @param  array<mixed>  $array
+     * @param  list<mixed>  $result
+     */
+    protected static function flattenInto(array $array, array &$result): void
+    {
         foreach ($array as $item) {
             if (is_array($item)) {
-                $result = array_merge($result, self::flatten($item));
+                self::flattenInto($item, $result);
             } else {
                 $result[] = $item;
             }
         }
-
-        return $result;
     }
 
     /**
