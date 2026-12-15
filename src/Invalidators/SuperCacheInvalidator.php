@@ -17,11 +17,21 @@ class SuperCacheInvalidator implements ClearsStoreFirst
 
     public function __construct()
     {
-        // WP Super Cache never caches query-string URLs (and clear() skips
-        // them), so store only bare paths to keep the store lean.
+        // When WP Super Cache is configured not to cache GET-param URLs
+        // ($wp_cache_no_cache_for_get = 1) or only writes supercache files
+        // (WPSC_SUPERCACHE_ONLY), store bare paths to keep the store lean.
         if (function_exists('add_filter')) {
-            \add_filter('cachetags/store-query-string', '__return_false');
+            \add_filter('cachetags/store-query-string', [$this, 'filterStoreQueryString']);
         }
+    }
+
+    public function filterStoreQueryString(bool $store): bool
+    {
+        if (! $store) {
+            return false;
+        }
+
+        return empty($GLOBALS['wp_cache_no_cache_for_get']) && ! defined('WPSC_SUPERCACHE_ONLY');
     }
 
     /**
@@ -43,9 +53,10 @@ class SuperCacheInvalidator implements ClearsStoreFirst
             return $this->flush();
         }
 
-        // WP Super Cache never caches URLs with a query string, and
-        // wpsc_delete_url_cache() returns false for them. There is nothing to
-        // delete, so skip them instead of failing the whole purge.
+        // wpsc_delete_url_cache() only removes supercache directories and
+        // unconditionally returns false for URLs containing `?` (legacy
+        // wp-cache-* files cannot be purged individually by URL), so skip them
+        // instead of failing the whole purge.
         return array_reduce(
             $cacheableUrls,
             fn ($result, $url) => $this->clearUrl($url) ? $result : false,
@@ -55,6 +66,18 @@ class SuperCacheInvalidator implements ClearsStoreFirst
 
     public function flush(): bool
     {
+        // Prefer wp_cache_clear_cache() so both supercache/ directories and
+        // legacy wp-cache-* files (feeds, GET-param pages when
+        // $wp_cache_no_cache_for_get is off) are cleared recursively.
+        if (function_exists('wp_cache_clear_cache')) {
+            $blogId = function_exists('is_multisite') && is_multisite() && function_exists('get_current_blog_id')
+                ? (int) get_current_blog_id()
+                : 0;
+            \wp_cache_clear_cache($blogId);
+
+            return true;
+        }
+
         $dir = \get_supercache_dir();
         if (! is_string($dir) || $dir === '') {
             return false;

@@ -37,6 +37,10 @@ if (! function_exists('prune_super_cache')) {
     }
 }
 
+if (! function_exists('wp_cache_clear_cache')) {
+    function wp_cache_clear_cache($blog_id = 0) {}
+}
+
 if (! function_exists('get_supercache_dir')) {
     function get_supercache_dir()
     {
