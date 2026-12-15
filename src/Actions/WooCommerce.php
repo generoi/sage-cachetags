@@ -5,6 +5,7 @@ namespace Genero\Sage\CacheTags\Actions;
 use Genero\Sage\CacheTags\CacheTags;
 use Genero\Sage\CacheTags\Concerns\TracksAddedTermRelationships;
 use Genero\Sage\CacheTags\Contracts\Action;
+use Genero\Sage\CacheTags\Tag;
 use Genero\Sage\CacheTags\Tags\CoreTags;
 use Genero\Sage\CacheTags\Tags\WooCommerceTags;
 use WP_Block;
@@ -25,7 +26,7 @@ class WooCommerce implements Action
         'weight', 'length', 'width', 'height', 'upsell_ids', 'cross_sell_ids',
         'purchase_note', 'default_attributes', 'virtual', 'downloadable',
         'shipping_class_id', 'downloads', 'image_id', 'gallery_image_ids',
-        'download_limit', 'download_expiry', 'cogs_value',
+        'download_limit', 'download_expiry', 'cogs_value', 'total_sales',
     ];
 
     /**
@@ -38,6 +39,12 @@ class WooCommerce implements Action
      * carry per-session nonces, so the page must not be publicly cached).
      */
     protected bool $hasAuthForm = false;
+
+    /** @var array<int, true> */
+    protected array $taggedProducts = [];
+
+    /** @var array<int, bool> */
+    protected array $cartCheckoutCache = [];
 
     public function __construct(protected CacheTags $cacheTags) {}
 
@@ -64,6 +71,7 @@ class WooCommerce implements Action
         \add_action('post_updated', [$this, 'onProductPostUpdated'], 10, 3);
         \add_action('woocommerce_update_product', [$this, 'onProductSave']);
         \add_action('woocommerce_update_product_variation', [$this, 'onProductSave']);
+        \add_action('woocommerce_before_delete_product_variation', [$this, 'onProductChange']);
         \add_action('woocommerce_product_set_stock_status', [$this, 'onProductChange']);
         \add_action('woocommerce_variation_set_stock_status', [$this, 'onProductChange']);
         \add_action('woocommerce_product_set_stock', [$this, 'onProductObjectChange']);
@@ -84,7 +92,13 @@ class WooCommerce implements Action
             return;
         }
 
-        $this->cacheTags->add(CoreTags::posts((int) $productId));
+        $id = (int) $productId;
+        if (! $id || isset($this->taggedProducts[$id])) {
+            return;
+        }
+
+        $this->taggedProducts[$id] = true;
+        $this->cacheTags->add(CoreTags::posts($id));
     }
 
     /**
@@ -93,12 +107,12 @@ class WooCommerce implements Action
      */
     public function onProductPostUpdated(int $postId, WP_Post $after, WP_Post $before): void
     {
-        if ($after->post_type !== 'product') {
+        if ($after->post_type !== 'product' || $after->post_status !== 'publish') {
             return;
         }
 
         if ($after->post_title !== $before->post_title || $after->post_date !== $before->post_date || $after->menu_order !== $before->menu_order) {
-            $this->cacheTags->clear(CoreTags::archive('product'));
+            $this->clearProductListings($postId);
         }
     }
 
@@ -108,7 +122,12 @@ class WooCommerce implements Action
      */
     public function onProductSave($productId): void
     {
-        $this->clearProduct((int) $productId, false);
+        $id = (int) $productId;
+        if (! $this->isPublishedProduct($id)) {
+            return;
+        }
+
+        $this->clearProduct($id, false);
         $this->cacheTags->clear(CoreTags::anyArchive('product'));
     }
 
@@ -123,8 +142,13 @@ class WooCommerce implements Action
      */
     public function onProductPropsUpdated($product, array $updatedProps): void
     {
+        $id = is_object($product) && method_exists($product, 'get_id') ? (int) $product->get_id() : 0;
+        if (! $id || ! $this->isPublishedProduct($id)) {
+            return;
+        }
+
         if (array_diff($updatedProps, self::NON_LISTING_META_PROPS)) {
-            $this->cacheTags->clear(CoreTags::archive('product'));
+            $this->clearProductListings($id);
         }
     }
 
@@ -135,8 +159,13 @@ class WooCommerce implements Action
      */
     public function onBeforeProductSave($product): void
     {
-        if ($product->get_id() && array_intersect_key($product->get_changes(), array_flip(self::LISTING_POST_PROPS))) {
-            $this->cacheTags->clear(CoreTags::archive('product'));
+        $id = is_object($product) && method_exists($product, 'get_id') ? (int) $product->get_id() : 0;
+        if (! $id || ! $this->isPublishedProduct($id)) {
+            return;
+        }
+
+        if (array_intersect_key($product->get_changes(), array_flip(self::LISTING_POST_PROPS))) {
+            $this->clearProductListings($id);
         }
     }
 
@@ -163,16 +192,28 @@ class WooCommerce implements Action
     public function onProductTermsSet(int $objectId, array $terms, array $taxonomyIds, string $taxonomy, bool $append, array $oldTaxonomyIds): void
     {
         $added = $this->takeAddedTermRelationships($objectId, $taxonomy);
+        $removed = $append ? [] : array_diff(array_map('intval', $oldTaxonomyIds), array_map('intval', $taxonomyIds));
 
-        if (get_post_type($objectId) !== 'product') {
+        if (! $added && ! $removed) {
             return;
         }
 
-        $removed = $append ? [] : array_diff(array_map('intval', $oldTaxonomyIds), array_map('intval', $taxonomyIds));
-
-        if ($added || $removed) {
-            $this->clearProduct($objectId, true);
+        // Allow product_visibility and global attributes (pa_*, which are
+        // non-public by default unless archives are enabled) alongside cacheable
+        // taxonomies, while skipping internal taxonomies like product_type.
+        if (
+            $taxonomy !== 'product_visibility'
+            && ! str_starts_with($taxonomy, 'pa_')
+            && ! CoreTags::isCacheableTaxonomy($taxonomy)
+        ) {
+            return;
         }
+
+        if (get_post_type($objectId) !== 'product' || get_post_status($objectId) !== 'publish') {
+            return;
+        }
+
+        $this->clearProduct($objectId, true);
     }
 
     /**
@@ -204,15 +245,94 @@ class WooCommerce implements Action
         $tags = CoreTags::posts($productIds);
 
         if ($includeListings) {
-            // Shop/category/related listings show the product card (price/status).
+            $rootId = $parentId ?: $productId;
             $tags = [
                 ...$tags,
-                ...CoreTags::archive('product'),
+                ...$this->productArchiveTags($rootId),
                 ...CoreTags::anyArchive('product'),
+                ...$this->productTermPageTags($rootId),
             ];
         }
 
         $this->cacheTags->clear($tags);
+    }
+
+    protected function clearProductListings(int $productId): void
+    {
+        $parentId = wp_get_post_parent_id($productId);
+        $rootId = $parentId ?: $productId;
+
+        $this->cacheTags->clear([
+            ...$this->productArchiveTags($rootId),
+            ...$this->productTermPageTags($rootId),
+        ]);
+    }
+
+    /**
+     * @return Tag[]
+     */
+    protected function productArchiveTags(int $productId): array
+    {
+        $post = get_post($productId);
+        if ($post instanceof WP_Post) {
+            return (array) \apply_filters('cachetags/post-archive-tags', CoreTags::archive('product'), $post);
+        }
+
+        return CoreTags::archive('product');
+    }
+
+    /**
+     * `term:{id}:full` tags for a product's assigned catalog taxonomies (plus
+     * hierarchical ancestors) so restocks and price/sort updates refresh
+     * category and attribute archives too.
+     *
+     * @return Tag[]
+     */
+    protected function productTermPageTags(int $productId): array
+    {
+        $post = get_post($productId);
+        if (! $post instanceof WP_Post) {
+            return [];
+        }
+
+        $taxonomies = array_intersect(
+            CoreTags::getCacheableTaxonomies(),
+            get_post_taxonomies($post)
+        );
+
+        $termIds = [];
+        foreach ($taxonomies as $taxonomy) {
+            $terms = get_the_terms($post, $taxonomy);
+            if (! is_array($terms)) {
+                continue;
+            }
+
+            $hierarchical = is_taxonomy_hierarchical($taxonomy);
+            foreach ($terms as $term) {
+                $termIds[] = (int) $term->term_id;
+                if ($hierarchical && $term->parent) {
+                    foreach (get_ancestors((int) $term->term_id, $taxonomy, 'taxonomy') as $ancestorId) {
+                        $termIds[] = (int) $ancestorId;
+                    }
+                }
+            }
+        }
+
+        return $termIds ? CoreTags::termPages(array_values(array_unique($termIds))) : [];
+    }
+
+    protected function isPublishedProduct(int $productId): bool
+    {
+        $post = get_post($productId);
+        if (! $post instanceof WP_Post) {
+            return true;
+        }
+
+        if ($post->post_type === 'product_variation' && $post->post_parent) {
+            return get_post_status($post->post_parent) === 'publish';
+        }
+
+        return $post->post_status === 'publish';
     }
 
     public function markAuthForm(): void
@@ -254,15 +374,28 @@ class WooCommerce implements Action
      */
     protected function hasCartCheckoutContent(): bool
     {
-        $post = get_post();
-        if (! $post) {
+        if (! is_singular()) {
             return false;
         }
 
-        return has_block('woocommerce/cart', $post)
+        $post = get_queried_object();
+        if (! $post instanceof WP_Post) {
+            return false;
+        }
+
+        if (isset($this->cartCheckoutCache[$post->ID])) {
+            return $this->cartCheckoutCache[$post->ID];
+        }
+
+        $content = (string) $post->post_content;
+        if (! str_contains($content, 'woocommerce')) {
+            return $this->cartCheckoutCache[$post->ID] = false;
+        }
+
+        return $this->cartCheckoutCache[$post->ID] = has_block('woocommerce/cart', $post)
             || has_block('woocommerce/checkout', $post)
-            || has_shortcode($post->post_content, 'woocommerce_cart')
-            || has_shortcode($post->post_content, 'woocommerce_checkout');
+            || has_shortcode($content, 'woocommerce_cart')
+            || has_shortcode($content, 'woocommerce_checkout');
     }
 
     public function addTemplateCacheTags(): void
@@ -279,6 +412,10 @@ class WooCommerce implements Action
      */
     public function addBlockCacheTags(string $content, array $block, WP_Block $instance): string
     {
+        if (is_admin() || doing_action('wp_after_insert_post')) {
+            return $content;
+        }
+
         $attributes = $block['attrs'] ?? [];
 
         $tags = [];
@@ -306,7 +443,9 @@ class WooCommerce implements Action
                 break;
         }
 
-        $this->cacheTags->add($tags);
+        if ($tags !== []) {
+            $this->cacheTags->add($tags);
+        }
 
         return $content;
     }
