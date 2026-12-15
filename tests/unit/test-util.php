@@ -51,6 +51,13 @@ class TestUtil extends WP_UnitTestCase
         $this->assertSame(['a=1&b=2'], $chunks);
     }
 
+    public function test_chunk_request_does_not_emit_empty_leading_chunk_when_first_item_exceeds_limit(): void
+    {
+        $chunks = Util::chunkRequest(['long' => str_repeat('a', 50), 'b' => '1'], 20);
+
+        $this->assertSame(['long='.str_repeat('a', 50), 'b=1'], $chunks);
+    }
+
     public function test_is_cacheable_rest_request_only_for_anonymous_read_requests(): void
     {
         $this->assertTrue(Util::isCacheableRestRequest(new WP_REST_Request('GET', '/wp/v2/posts')));

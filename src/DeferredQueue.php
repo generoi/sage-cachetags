@@ -58,12 +58,19 @@ class DeferredQueue
      */
     public function take(): array
     {
-        $rows = $this->rows();
-        foreach (array_keys($rows) as $name) {
-            delete_option($name);
+        global $wpdb;
+
+        $claimed = [];
+        foreach ($this->rows() as $name => $entries) {
+            // Claim each row atomically: if two cron workers overlap, only the
+            // one whose DELETE actually removes the row processes its entries.
+            if ($wpdb->delete($wpdb->options, ['option_name' => $name]) > 0) {
+                wp_cache_delete($name, 'options');
+                $claimed[$name] = $entries;
+            }
         }
 
-        return static::merge($rows);
+        return static::merge($claimed);
     }
 
     /**

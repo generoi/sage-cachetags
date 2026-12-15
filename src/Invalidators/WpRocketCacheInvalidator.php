@@ -23,8 +23,36 @@ class WpRocketCacheInvalidator implements ClearsStoreFirst
             return true;
         }
 
-        // note that this recursively deletes all subpaths
-        rocket_clean_files($urls);
+        // rocket_clean_files() recursively deletes subdirectories, so passing
+        // the home URL (or a Polylang language home) would wipe the whole site
+        // or language cache. Route those to rocket_clean_home() when available.
+        $homes = [rtrim((string) home_url('/'), '/') => ''];
+        if (function_exists('pll_languages_list') && function_exists('pll_home_url')) {
+            foreach (pll_languages_list() as $language) {
+                $homes[rtrim((string) pll_home_url($language), '/')] = (string) $language;
+            }
+        }
+
+        $cleanHomeLangs = [];
+        $files = [];
+        foreach ($urls as $url) {
+            $normalized = rtrim($url, '/');
+            if (isset($homes[$normalized]) && function_exists('rocket_clean_home')) {
+                $cleanHomeLangs[$homes[$normalized]] = true;
+
+                continue;
+            }
+
+            $files[] = $url;
+        }
+
+        foreach (array_keys($cleanHomeLangs) as $lang) {
+            rocket_clean_home($lang);
+        }
+
+        if ($files !== []) {
+            rocket_clean_files($files);
+        }
 
         return true;
     }

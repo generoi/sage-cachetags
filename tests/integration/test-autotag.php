@@ -108,4 +108,23 @@ class TestAutoTag extends RestTestCase
 
         $this->assertContains("term:{$termId}", $this->cacheTags->get());
     }
+
+    public function test_fields_ids_skips_non_cacheable_post_types(): void
+    {
+        $postId = self::factory()->post->create(['post_status' => 'publish']);
+        $revisionId = wp_save_post_revision($postId);
+        $this->resetCacheTags();
+
+        new WP_Query([
+            'post_type' => 'revision',
+            'post_status' => 'inherit',
+            'post_parent' => $postId,
+            'fields' => 'ids',
+        ]);
+
+        if (is_int($revisionId)) {
+            $this->assertNotContains("post:{$revisionId}", $this->cacheTags->get());
+        }
+        $this->assertSame([], $this->cacheTags->get());
+    }
 }

@@ -256,7 +256,15 @@ class Util
     {
         global $wp;
 
-        $url = trailingslashit(home_url($wp->request));
+        $path = (string) ($wp->request ?? '');
+        $url = home_url($path);
+
+        // Preserve known extensioned endpoints (e.g. wp-sitemap.xml, robots.txt,
+        // feed.json) without adding a trailing slash, while keeping trailing
+        // slashes on post slugs that happen to contain dots (e.g. /release-2.0/).
+        if ($path === '' || ! preg_match('/\.(?:xml|xsl|txt|json|rss|atom|rdf|html?|webmanifest)$/i', $path)) {
+            $url = trailingslashit($url);
+        }
 
         // Store the actual requested URL — the variant a URL-keyed page cache
         // would key on — so a purge matches what was cached. Moot for Fastly
@@ -268,7 +276,7 @@ class Util
             return $url;
         }
 
-        $ignored = apply_filters('cachetags/url-ignored-params', self::IGNORED_URL_PARAMS);
+        $ignored = (array) apply_filters('cachetags/url-ignored-params', self::IGNORED_URL_PARAMS);
         $params = array_diff_key($_GET, array_flip($ignored));
 
         if (empty($params)) {
@@ -330,7 +338,7 @@ class Util
 
         foreach ($params as $param) {
             $param = (string) $param;
-            if (in_array($param, $publicQueryVars, true)) {
+            if (in_array($param, $publicQueryVars, true) || preg_match('/^query-(?:\d+-)?page$/', $param)) {
                 return true;
             }
             foreach ($renderParams as $renderParam) {
@@ -374,7 +382,9 @@ class Util
             $chunk = $inProgressChunk ? $inProgressChunk.'&'.$part : $part;
             // If it exceeds the limit, begin a new chunk
             if (strlen($chunk) > $maxSize) {
-                $chunks[] = $inProgressChunk;
+                if ($inProgressChunk !== '') {
+                    $chunks[] = $inProgressChunk;
+                }
                 $chunk = $part;
             }
             $inProgressChunk = $chunk;

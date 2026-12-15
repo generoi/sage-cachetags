@@ -42,8 +42,16 @@ class KinstaGroupCacheInvalidator extends KinstaCacheInvalidator
         // and a language home ("/sv/") the entire language, so those purge
         // exactly. Trailing slashes keep "/shop/" from also matching "/shopping/".
         $path = parse_url($url, PHP_URL_PATH) ?: '/';
+        $normalizedPath = rtrim($path, '/').'/';
+        $restPrefix = '/'.trim((string) (function_exists('rest_get_url_prefix') ? rest_get_url_prefix() : 'wp-json'), '/').'/';
 
-        return (rtrim($path, '/') === '' || $this->isExactUrl($url) ? 'single|' : 'group|').$key;
+        return (
+            rtrim($path, '/') === ''
+            || str_contains($normalizedPath, $restPrefix)
+            || $this->isExactUrl($url)
+                ? 'single|'
+                : 'group|'
+        ).$key;
     }
 
     /**

@@ -99,11 +99,15 @@ class Warmer
                 break;
             }
             $done[$url] = $queuedAt;
-            $code >= 200 && $code < 400 ? $warmed++ : $failed++;
+            $code >= 200 && $code < 300 ? $warmed++ : $failed++;
 
             if ($pause > 0) {
                 usleep((int) ($pause * 1_000_000));
             }
+        }
+
+        if ($done === []) {
+            return ['warmed' => $warmed, 'failed' => $failed, 'left' => count(self::load()), 'stopped' => $stopped];
         }
 
         // Purges may have queued more meanwhile: remove only what this run did,
@@ -147,6 +151,9 @@ class Warmer
      */
     protected static function load(): array
     {
+        // Bypass L1 object cache so a long-running warmer sees URLs queued
+        // concurrently by web requests before writing back the trimmed queue.
+        wp_cache_delete(self::OPTION, 'options');
         $queue = get_option(self::OPTION, []);
 
         return is_array($queue) ? $queue : [];

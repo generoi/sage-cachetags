@@ -149,10 +149,11 @@ class TestWarmer extends WP_UnitTestCase
 
     public function test_a_failing_page_is_counted_and_not_retried(): void
     {
-        $this->queueDue(['https://example.com/gone/']);
+        $this->queueDue(['https://example.com/gone/', 'https://example.com/moved/']);
         $this->codes['https://example.com/gone/'] = 500;
+        $this->codes['https://example.com/moved/'] = 301;
 
-        $this->assertSame(['warmed' => 0, 'failed' => 1, 'left' => 0, 'stopped' => null], $this->warm());
+        $this->assertSame(['warmed' => 0, 'failed' => 2, 'left' => 0, 'stopped' => null], $this->warm());
     }
 
     public function test_pages_queued_during_a_run_stay_queued(): void

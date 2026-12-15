@@ -213,6 +213,39 @@ class TestKinstaInvalidators extends WP_UnitTestCase
         $this->assertTrue((new KinstaCacheInvalidator)->flush());
     }
 
+    public function test_flush_returns_false_on_non_200_response(): void
+    {
+        add_filter('pre_http_request', fn () => ['response' => ['code' => 429], 'body' => 'rate limited']);
+
+        $invalidator = new class extends KinstaCacheInvalidator
+        {
+            public array $failures = [];
+
+            protected function logPurgeFailure(string $endpoint, int $status, int $errno, string $error): void
+            {
+                $this->failures[] = $status;
+            }
+        };
+
+        $this->assertFalse($invalidator->flush());
+        $this->assertSame([429], $invalidator->failures);
+    }
+
+    public function test_group_invalidator_purges_rest_routes_exactly(): void
+    {
+        $list = (new KinstaGroupCacheInvalidator)->purgeList([
+            'root' => 'https://example.com/wp-json',
+            'posts' => 'https://example.com/wp-json/wp/v2/posts',
+            'shop' => 'https://example.com/shop/',
+        ]);
+
+        $this->assertSame([
+            'single|root' => 'example.com/wp-json',
+            'single|posts' => 'example.com/wp-json/wp/v2/posts',
+            'group|shop' => 'example.com/shop/',
+        ], $list);
+    }
+
     public function test_clear_runs_the_real_curl_request_and_logs_failure_when_unreachable(): void
     {
         // The Kinsta MU endpoint (https://localhost/kinsta-clear-cache/...) isn't

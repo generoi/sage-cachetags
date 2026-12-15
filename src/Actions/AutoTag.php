@@ -29,8 +29,14 @@ class AutoTag implements Action
 {
     const FILTER_EXCLUDED_ARCHIVE_TYPES = 'cachetags/autotag-excluded-archive-types';
 
-    /** Guards against re-entry while we run the query inside its own pre-query filter. */
-    protected bool $running = false;
+    /**
+     * Guards against re-entry per WP_Query instance while we run the query
+     * inside its own pre-query filter (so nested queries triggered during
+     * posts_results/the_posts are still tagged, and exceptions never wedge the guard).
+     *
+     * @var array<int, true>
+     */
+    protected array $running = [];
 
     public function __construct(protected CacheTags $cacheTags) {}
 
@@ -46,17 +52,22 @@ class AutoTag implements Action
      */
     public function tagQueriedPosts($posts, WP_Query $query)
     {
-        // Bail if re-entrant (our own get_posts() call below), if another filter
-        // already short-circuited, or in a non-AJAX admin request.
-        if ($this->running || $posts !== null || (is_admin() && ! wp_doing_ajax())) {
+        $queryId = spl_object_id($query);
+
+        // Bail if re-entrant for this query, if another filter already
+        // short-circuited, or in non-cacheable contexts (admin, AJAX, cron, CLI).
+        if (isset($this->running[$queryId]) || $posts !== null || $this->shouldSkipContext()) {
             return $posts;
         }
 
-        // Run the query once; the guard turns the re-entrant pre-query call into
-        // a no-op so WordPress executes it normally and fills $query->posts.
-        $this->running = true;
-        $query->get_posts();
-        $this->running = false;
+        // Run the query once; the per-query guard turns the re-entrant pre-query
+        // call into a no-op so WordPress executes it normally and fills $query->posts.
+        $this->running[$queryId] = true;
+        try {
+            $query->get_posts();
+        } finally {
+            unset($this->running[$queryId]);
+        }
 
         $tags = [];
 
@@ -68,8 +79,9 @@ class AutoTag implements Action
             }
         }
 
+        $cacheableIdsQuery = $this->queryTargetsCacheablePostTypes($query);
         foreach ($query->posts as $post) {
-            $tags[] = $this->postTag($post);
+            array_push($tags, ...$this->postTag($post, $cacheableIdsQuery));
         }
 
         $this->cacheTags->add($tags);
@@ -86,7 +98,7 @@ class AutoTag implements Action
      */
     public function tagQueriedTerms($terms)
     {
-        if (! is_array($terms) || (is_admin() && ! wp_doing_ajax())) {
+        if (! is_array($terms) || $this->shouldSkipContext()) {
             return $terms;
         }
 
@@ -97,9 +109,36 @@ class AutoTag implements Action
             }
         }
 
-        $this->cacheTags->add($tags);
+        if ($tags !== []) {
+            $this->cacheTags->add($tags);
+        }
 
         return $terms;
+    }
+
+    protected function shouldSkipContext(): bool
+    {
+        return is_admin() || wp_doing_ajax() || wp_doing_cron() || (defined('WP_CLI') && WP_CLI);
+    }
+
+    /**
+     * Whether a query's explicit post_type arg includes at least one cacheable
+     * post type (used when `fields=ids` or `id=>parent` omits WP_Post objects).
+     */
+    protected function queryTargetsCacheablePostTypes(WP_Query $query): bool
+    {
+        $postTypes = $query->get('post_type');
+        if (! $postTypes || $postTypes === 'any') {
+            return true;
+        }
+
+        foreach ((array) $postTypes as $type) {
+            if (is_string($type) && CoreTags::isCacheablePostType($type)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -108,12 +147,16 @@ class AutoTag implements Action
      * @param  mixed  $post
      * @return Tag[]
      */
-    protected function postTag($post): array
+    protected function postTag($post, bool $cacheableIdsQuery = true): array
     {
         if ($post instanceof WP_Post) {
             return CoreTags::isCacheablePostType($post->post_type)
                 ? CoreTags::posts($post->ID)
                 : [];
+        }
+
+        if (! $cacheableIdsQuery) {
+            return [];
         }
 
         if (is_numeric($post)) {

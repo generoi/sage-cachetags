@@ -64,6 +64,22 @@ class TestStoreUrl extends WP_UnitTestCase
         $this->assertStringNotContainsString('?', $url);
     }
 
+    public function test_extensioned_urls_do_not_receive_a_trailing_slash_while_dotted_slugs_do(): void
+    {
+        global $wp;
+        $_GET = [];
+
+        $wp->request = 'wp-sitemap.xml';
+        $this->assertStringEndsWith('/wp-sitemap.xml', Util::currentUrl());
+        $this->assertStringNotContainsString('.xml/', Util::currentUrl());
+
+        $wp->request = 'news/release-2.0';
+        $this->assertStringEndsWith('/news/release-2.0/', Util::currentUrl(), 'dotted post slugs keep trailing slash');
+
+        $wp->request = 'clients/acme.fi';
+        $this->assertStringEndsWith('/clients/acme.fi/', Util::currentUrl(), 'domain-like slugs keep trailing slash');
+    }
+
     public function test_ignored_params_are_filterable(): void
     {
         $_GET = ['campaign_id' => 'spring', 'orderby' => 'price'];
@@ -87,7 +103,7 @@ class TestStoreUrl extends WP_UnitTestCase
     {
         add_filter('cachetags/store-query-string', '__return_false');
 
-        foreach ([['s' => 'shoes'], ['orderby' => 'price'], ['paged' => '2'], ['cat' => '5'], ['filter_color' => 'red'], ['min_price' => '10'], ['fwp_size' => 'm'], ['utm_source' => 'x', 'orderby' => 'price']] as $get) {
+        foreach ([['s' => 'shoes'], ['orderby' => 'price'], ['paged' => '2'], ['cat' => '5'], ['filter_color' => 'red'], ['min_price' => '10'], ['fwp_size' => 'm'], ['query-0-page' => '2'], ['query-page' => '2'], ['utm_source' => 'x', 'orderby' => 'price']] as $get) {
             $_GET = $get;
 
             $this->assertTrue(Util::isUnstoredQueryVariant(), http_build_query($get));

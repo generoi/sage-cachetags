@@ -33,6 +33,7 @@ class TestCloudflareInvalidator extends WP_UnitTestCase
     private function clearDeferred(): void
     {
         CloudflareCacheInvalidator::deferred()->clear();
+        CloudflareSoftCacheInvalidator::deferredHard()->clear();
     }
 
     /** Seed one deferral row, as defer() would write it. */
@@ -270,6 +271,56 @@ class TestCloudflareInvalidator extends WP_UnitTestCase
 
         $this->assertSame(0, $invalidator->flushes);
         $this->assertSame([['tags' => ["site:{$current}"]]], $invalidator->payloadsByZone()['zone-a']);
+    }
+
+    public function test_the_soft_invalidator_retries_deferred_hard_purges_hard(): void
+    {
+        $rateLimited = true;
+        $invalidator = new class($rateLimited) extends CloudflareSoftCacheInvalidator
+        {
+            /** @var string[] */
+            public array $endpoints = [];
+
+            private $rateLimited;
+
+            public function __construct(&$rateLimited)
+            {
+                parent::__construct();
+                $this->rateLimited = &$rateLimited;
+            }
+
+            protected function canWait(): bool
+            {
+                return false;
+            }
+
+            protected function requestMultiple(array $requests): array
+            {
+                return array_map(function (array $request) {
+                    $this->endpoints[] = basename($request['url']);
+                    $response = new Response;
+                    if ($this->rateLimited) {
+                        $response->status_code = 429;
+                        $response->body = TestCloudflareInvalidator::RATE_LIMITED[1];
+                    } else {
+                        $response->status_code = 200;
+                        $response->body = TestCloudflareInvalidator::OK[1];
+                    }
+
+                    return $response;
+                }, $requests);
+            }
+        };
+
+        $this->assertTrue($invalidator->clear([], ['nonce']));
+        $this->assertSame(['zone-a' => ['nonce'], 'zone-b' => ['nonce']], CloudflareSoftCacheInvalidator::deferredHard()->all());
+        $this->assertSame([], CloudflareCacheInvalidator::deferred()->all());
+
+        $rateLimited = false;
+        $invalidator->endpoints = [];
+        $this->assertTrue($invalidator->retryDeferredHard());
+        $this->assertSame(['purge_cache', 'purge_cache'], $invalidator->endpoints, 'deferred hard purge retries as hard purge_cache');
+        $this->assertSame([], CloudflareSoftCacheInvalidator::deferredHard()->all());
     }
 
     public function test_the_soft_invalidator_hard_clear_purges(): void

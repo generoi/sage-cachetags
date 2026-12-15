@@ -31,6 +31,14 @@ class SiteGroundCacheInvalidator implements Invalidator
      */
     public function clear(array $urls, array $tags): bool
     {
+        if (! function_exists('sg_cachepress_purge_cache')) {
+            return false;
+        }
+
+        if ($urls === []) {
+            return true;
+        }
+
         $threshold = apply_filters('cachetags/siteground-bulk-purge-threshold', 50);
 
         if (count($urls) > $threshold) {
@@ -46,6 +54,10 @@ class SiteGroundCacheInvalidator implements Invalidator
 
     public function flush(): bool
     {
+        if (! function_exists('sg_cachepress_purge_cache')) {
+            return false;
+        }
+
         return \sg_cachepress_purge_cache() ?: false;
     }
 }

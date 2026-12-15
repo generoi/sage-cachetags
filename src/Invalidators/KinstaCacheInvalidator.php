@@ -45,6 +45,10 @@ class KinstaCacheInvalidator implements Invalidator
             return false;
         }
 
+        if ($urls === []) {
+            return true;
+        }
+
         $requests = Util::chunkRequest($this->purgeList($urls), self::POST_MAX_BODY_SIZE);
 
         // A small purge goes to the immediate endpoint so the edit is live at
@@ -123,11 +127,18 @@ class KinstaCacheInvalidator implements Invalidator
      */
     protected function logPurgeFailure(string $endpoint, int $status, int $errno, string $error): void
     {
+        $detail = '';
+        if ($errno !== 0) {
+            $detail = " (cURL {$errno}: {$error})";
+        } elseif ($error !== '') {
+            $detail = " ({$error})";
+        }
+
         error_log(sprintf(
             '[sage-cachetags] Kinsta purge to %s failed: HTTP %d%s',
             $endpoint,
             $status,
-            $errno !== 0 ? " (cURL {$errno}: {$error})" : '',
+            $detail,
         ));
     }
 
@@ -138,6 +149,19 @@ class KinstaCacheInvalidator implements Invalidator
             'timeout' => 5,
         ]);
 
-        return ! is_wp_error($response);
+        if (is_wp_error($response)) {
+            $this->logPurgeFailure(self::CLEAR_ALL_PATH, 0, 0, $response->get_error_message());
+
+            return false;
+        }
+
+        $code = (int) wp_remote_retrieve_response_code($response);
+        if ($code !== 200) {
+            $this->logPurgeFailure(self::CLEAR_ALL_PATH, $code, 0, '');
+
+            return false;
+        }
+
+        return true;
     }
 }
