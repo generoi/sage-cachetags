@@ -18,12 +18,29 @@ class HttpHeader implements Action
             return;
         }
 
-        // Core registers wp_ob_end_flush_all() as a shutdown action
-        ob_start();
-
+        \add_action('template_redirect', [$this, 'startOutputBuffer'], 0);
         \add_action('template_redirect', [$this, 'addPlaceholderHttpHeader'], PHP_INT_MAX);
         \add_action('wp_footer', [$this, 'addHttpHeader']);
         \add_filter('rest_post_dispatch', [$this, 'restPostDispatch'], 10, 3);
+    }
+
+    /**
+     * Buffer cacheable front-end HTML responses so addHttpHeader() can send or
+     * replace headers at wp_footer without buffering admin exports, downloads,
+     * AJAX, REST, cron, or CLI requests.
+     */
+    public function startOutputBuffer(): void
+    {
+        if (is_admin() || wp_doing_ajax() || wp_doing_cron() || (defined('WP_CLI') && WP_CLI)) {
+            return;
+        }
+
+        if (! Util::isCacheableRequest()) {
+            return;
+        }
+
+        // Core registers wp_ob_end_flush_all() as a shutdown action.
+        ob_start();
     }
 
     /**

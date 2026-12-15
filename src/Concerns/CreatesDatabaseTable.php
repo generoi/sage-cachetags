@@ -52,6 +52,10 @@ trait CreatesDatabaseTable
     protected function createTable(): void
     {
         if ($this->tableExists()) {
+            if ((int) \get_option(self::DB_VERSION_OPTION, 0) < self::$databaseVersion) {
+                \update_option(self::DB_VERSION_OPTION, self::$databaseVersion);
+            }
+
             return;
         }
 
@@ -84,6 +88,10 @@ trait CreatesDatabaseTable
      */
     public function upgradeTable(): void
     {
+        if ((int) \get_option(self::DB_VERSION_OPTION, 0) >= self::$databaseVersion) {
+            return;
+        }
+
         $this->createTable();
     }
 

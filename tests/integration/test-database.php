@@ -43,6 +43,33 @@ class TestDatabase extends WP_UnitTestCase
         $this->assertSame($table, $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $table)), 'existing table left in place');
     }
 
+    public function test_upgrade_skips_show_tables_once_db_version_is_current(): void
+    {
+        $migrator = new class
+        {
+            use CreatesDatabaseTable {
+                tableExists as private traitTableExists;
+            }
+
+            public int $existsChecks = 0;
+
+            protected function tableExists(): bool
+            {
+                $this->existsChecks++;
+
+                return $this->traitTableExists();
+            }
+        };
+
+        delete_option($migrator::DB_VERSION_OPTION);
+
+        $migrator->upgradeTable();
+        $this->assertSame(1, $migrator->existsChecks, 'checks once when option is absent and records current version');
+
+        $migrator->upgradeTable();
+        $this->assertSame(1, $migrator->existsChecks, 'subsequent admin_init calls short-circuit without SHOW TABLES');
+    }
+
     /**
      * @group multisite
      */

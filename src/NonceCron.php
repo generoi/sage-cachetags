@@ -31,6 +31,10 @@ class NonceCron
 
     public static function unschedule(): void
     {
+        if (! wp_next_scheduled(self::HOOK)) {
+            return;
+        }
+
         wp_clear_scheduled_hook(self::HOOK);
     }
 

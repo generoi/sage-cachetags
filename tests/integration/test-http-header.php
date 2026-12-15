@@ -253,4 +253,23 @@ class TestHttpHeader extends WP_UnitTestCase
             $this->assertSame(['Surrogate-Key' => 'post:1 term:5', 'Cache-Tag' => 'post:1 term:5'], $headers);
         });
     }
+
+    public function test_bind_defers_output_buffering_until_cacheable_template_redirect(): void
+    {
+        $level = ob_get_level();
+        $action = $this->action();
+        $action->bind();
+
+        $this->assertSame($level, ob_get_level(), 'bind() does not call ob_start() unconditionally');
+        $this->assertNotFalse(has_action('template_redirect', [$action, 'startOutputBuffer']));
+
+        add_filter('cachetags/cacheable', '__return_false');
+        $action->startOutputBuffer();
+        $this->assertSame($level, ob_get_level(), 'non-cacheable requests are not buffered');
+        remove_filter('cachetags/cacheable', '__return_false');
+
+        $action->startOutputBuffer();
+        $this->assertSame($level + 1, ob_get_level(), 'cacheable front-end requests start output buffering');
+        ob_end_clean();
+    }
 }
