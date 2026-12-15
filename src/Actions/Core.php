@@ -734,10 +734,6 @@ class Core implements Action
             ...CoreTags::termPages($this->termIdsWithAncestors($termIds, $taxonomy)),
         ];
 
-        if ($crossedEmptyBoundary) {
-            array_push($cacheTags, ...CoreTags::taxonomy($taxonomy), ...CoreTags::anyTerm($taxonomy));
-        }
-
         // If it was set on a post, clear the post as well, and with a
         // %category%-style permalink the menus linking to its now-changed URL.
         $post = get_post($objectId);
@@ -750,6 +746,12 @@ class Core implements Action
             if (self::isPermalinkTaxonomy($taxonomy, $post->post_type) && $this->canBeInMenus($post)) {
                 $cacheTags = [...$cacheTags, ...$this->linkingMenus($objectId, 'post_type')];
             }
+        }
+
+        // Only a listed post (or non-post object) changes public term counts
+        // across the empty boundary; assigning terms to a draft does not.
+        if ($crossedEmptyBoundary && (! $post instanceof WP_Post || $this->isListedStatus($post->post_status, $post->post_type))) {
+            array_push($cacheTags, ...CoreTags::taxonomy($taxonomy), ...CoreTags::anyTerm($taxonomy));
         }
 
         $this->cacheTags->clear($cacheTags);
