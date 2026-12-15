@@ -63,6 +63,16 @@ class TestSitemap extends RestTestCase
         wp_set_object_terms($postId, [$categoryId], 'category');
 
         $this->assertNotContains('taxonomy:category:any', $this->queuedPurgeTags());
+
+        // Appending an already-attached term is also a no-op.
+        wp_set_object_terms($postId, [$categoryId], 'category', true);
+        $this->assertNotContains('taxonomy:category:any', $this->queuedPurgeTags());
+
+        // Assigning terms on a draft does not purge taxonomy sitemaps.
+        $draftId = self::factory()->post->create(['post_status' => 'draft']);
+        $this->resetCacheTags();
+        wp_set_object_terms($draftId, [$categoryId], 'category');
+        $this->assertNotContains('taxonomy:category:any', $this->queuedPurgeTags());
     }
 
     public function test_removing_a_term_clears_the_taxonomy_sitemap(): void

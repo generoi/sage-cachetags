@@ -93,6 +93,7 @@ class TestClearEvents extends RestTestCase
         wp_delete_post($postId, true);
 
         $tags = $this->queuedPurgeTags();
+        $this->assertTrue($this->hardPurgeRequired());
         $this->assertContains("post:{$postId}", $tags);
         $this->assertContains('archive:post', $tags);
         $this->assertContains('archive:post:any', $tags);
@@ -260,9 +261,12 @@ class TestClearEvents extends RestTestCase
         $this->assertContains("menu:{$menuId}", $this->queuedPurgeTags());
     }
 
-    public function test_publishing_a_post_clears_it_its_archive_and_taxonomies(): void
+    public function test_publishing_a_post_clears_it_its_archive_and_attached_term_pages(): void
     {
-        $postId = self::factory()->post->create(['post_status' => 'draft']);
+        $parentId = self::factory()->category->create();
+        $childId = self::factory()->category->create(['parent' => $parentId]);
+        $unrelatedId = self::factory()->category->create();
+        $postId = self::factory()->post->create(['post_status' => 'draft', 'post_category' => [$childId]]);
         $this->resetCacheTags();
 
         wp_update_post(['ID' => $postId, 'post_status' => 'publish']);
@@ -271,7 +275,41 @@ class TestClearEvents extends RestTestCase
         $this->assertContains("post:{$postId}", $tags);
         $this->assertContains('archive:post', $tags);
         $this->assertContains('archive:post:any', $tags);
-        $this->assertContains('taxonomy:category', $tags);
+        $this->assertContains("term:{$childId}:full", $tags);
+        $this->assertContains("term:{$parentId}:full", $tags, 'ancestor term page cleared too');
+        $this->assertNotContains("term:{$unrelatedId}:full", $tags);
+        $this->assertNotContains('taxonomy:category', $tags, 'does not wipe unrelated category archives');
+    }
+
+    public function test_noisy_post_and_term_meta_do_not_purge(): void
+    {
+        $postId = self::factory()->post->create(['post_status' => 'publish']);
+        $draftId = self::factory()->post->create(['post_status' => 'draft']);
+        $termId = self::factory()->category->create();
+
+        $this->resetCacheTags();
+        update_post_meta($postId, 'total_sales', 5);
+        update_post_meta($draftId, 'subtitle', 'Draft subtitle');
+        update_term_meta($termId, 'product_count_product_cat', 12);
+        update_term_meta($termId, '_internal_flag', '1');
+
+        $tags = $this->queuedPurgeTags();
+        $this->assertNotContains("post:{$postId}", $tags);
+        $this->assertNotContains("post:{$draftId}", $tags);
+        $this->assertNotContains("term:{$termId}", $tags);
+    }
+
+    public function test_toggling_password_on_published_post_clears_listings_without_hard_purging_draft_publish(): void
+    {
+        $draftId = self::factory()->post->create(['post_status' => 'draft']);
+        $this->resetCacheTags();
+
+        wp_update_post(['ID' => $draftId, 'post_status' => 'publish', 'post_password' => 'secret']);
+        $this->assertFalse($this->hardPurgeRequired(), 'draft -> publish with password was never publicly cached');
+
+        $this->resetCacheTags();
+        wp_update_post(['ID' => $draftId, 'post_password' => '']);
+        $this->assertContains('archive:post', $this->queuedPurgeTags(), 'removing password updates search/filtered archives');
     }
 
     public function test_a_new_approved_comment_clears_its_post(): void

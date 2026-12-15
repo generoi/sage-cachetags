@@ -4,6 +4,7 @@ namespace Genero\Sage\CacheTags\Actions;
 
 use Genero\Sage\CacheTags\CacheTags;
 use Genero\Sage\CacheTags\Concerns\SavesAtShutdown;
+use Genero\Sage\CacheTags\Concerns\TracksAddedTermRelationships;
 use Genero\Sage\CacheTags\Contracts\Action;
 use Genero\Sage\CacheTags\Tag;
 use Genero\Sage\CacheTags\Tags\CoreTags;
@@ -18,6 +19,7 @@ use WP;
 class Sitemap implements Action
 {
     use SavesAtShutdown;
+    use TracksAddedTermRelationships;
 
     public function __construct(protected CacheTags $cacheTags) {}
 
@@ -29,12 +31,13 @@ class Sitemap implements Action
         \add_action('shutdown', [$this, 'saveSitemapCacheTags'], 0);
         // A taxonomy sitemap lists only terms with posts; an importer can
         // assign terms without saving the post.
+        \add_action('added_term_relationship', [$this, 'onTermRelationshipAdded'], 10, 3);
         \add_action('set_object_terms', [$this, 'onTermSet'], 10, 6);
     }
 
     /**
-     * Only when the object's terms changed: importers re-save unchanged term
-     * sets, and taxonomy:{tax}:any is on every page listing the taxonomy.
+     * Only when a published object's terms changed: importers re-save unchanged
+     * term sets, and taxonomy:{tax}:any is on every page listing the taxonomy.
      *
      * @param  array<int|string>  $terms
      * @param  int[]  $taxonomyIds
@@ -42,14 +45,20 @@ class Sitemap implements Action
      */
     public function onTermSet(int $objectId, array $terms, array $taxonomyIds, string $taxonomy, bool $append = false, array $oldTaxonomyIds = []): void
     {
+        $added = $this->takeAddedTermRelationships($objectId, $taxonomy);
+
         if (! CoreTags::isCacheableTaxonomy($taxonomy)) {
+            return;
+        }
+
+        if (get_post_status($objectId) !== 'publish') {
             return;
         }
 
         $new = array_map('intval', $taxonomyIds);
         $old = array_map('intval', $oldTaxonomyIds);
         $removed = $append ? [] : array_diff($old, $new);
-        if (! array_diff($new, $old) && ! $removed) {
+        if (! $added && ! $removed) {
             return;
         }
 

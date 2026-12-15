@@ -372,14 +372,54 @@ class CoreTags
         );
     }
 
+    /**
+     * Non-underscored post meta keys written by plugins/counters on background
+     * or per-order updates that should not purge the post's cache by default.
+     * Override via the `cachetags/postmeta` filter.
+     */
+    const IGNORED_POST_META = [
+        'total_sales',
+        'post_views_count',
+        'views',
+        'pvc_views',
+        'entry_views',
+        'rank_math_internal_links_processed',
+        'rank_math_analytic_object_id',
+        'rank_math_seo_score',
+        'rank_math_contentai_score',
+    ];
+
+    /**
+     * Non-underscored term meta key prefixes written by recounts/counters
+     * (e.g. WooCommerce `_wc_term_recount` writing `product_count_*`).
+     */
+    const IGNORED_TERM_META_PREFIXES = [
+        'product_count_',
+    ];
+
     public static function isCacheablePostMeta(string $metaKey, int $postId): bool
     {
-        $value = true;
-        if ($metaKey[0] === '_') {
-            $value = false;
+        $value = $metaKey !== ''
+            && ! str_starts_with($metaKey, '_')
+            && ! in_array($metaKey, self::IGNORED_POST_META, true);
+
+        return (bool) apply_filters('cachetags/postmeta', $value, $metaKey, $postId);
+    }
+
+    public static function isCacheableTermMeta(string $metaKey, int $termId): bool
+    {
+        $value = $metaKey !== '' && ! str_starts_with($metaKey, '_');
+
+        if ($value) {
+            foreach (self::IGNORED_TERM_META_PREFIXES as $prefix) {
+                if (str_starts_with($metaKey, $prefix)) {
+                    $value = false;
+                    break;
+                }
+            }
         }
 
-        return apply_filters('cachetags/postmeta', $value, $metaKey, $postId);
+        return (bool) apply_filters('cachetags/termmeta', $value, $metaKey, $termId);
     }
 
     /**
