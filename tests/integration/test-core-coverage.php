@@ -24,11 +24,9 @@ class TestCoreCoverage extends WP_UnitTestCase
     private function resetTags(): CacheTags
     {
         $cacheTags = CacheTags::getInstance();
-        foreach (['cacheTags', 'boundedTags'] as $property) {
-            $ref = new ReflectionProperty($cacheTags, $property);
-            $ref->setAccessible(true);
-            $ref->setValue($cacheTags, $property === 'boundedTags' ? null : []);
-        }
+        $ref = new ReflectionProperty($cacheTags, 'cacheTags');
+        $ref->setAccessible(true);
+        $ref->setValue($cacheTags, []);
 
         return $cacheTags;
     }

@@ -277,9 +277,7 @@ class Core implements Action
                 break;
         }
 
-        if ($tags !== []) {
-            $this->cacheTags->add($tags);
-        }
+        $this->cacheTags->add($tags);
 
         return $content;
     }
