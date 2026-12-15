@@ -57,6 +57,10 @@ class Util
             return false;
         }
 
+        if (self::hasPostPasswordCookie()) {
+            return false;
+        }
+
         return empty($request['password']);
     }
 
@@ -103,14 +107,26 @@ class Util
     }
 
     /**
-     * Whether the request carries a WordPress post-password cookie
-     * (`wp-postpass_*`), which unlocks password-protected content for this
-     * visitor only.
+     * Whether the request carries WordPress's post-password cookie
+     * (`wp-postpass_<COOKIEHASH>`), which unlocks password-protected content
+     * for this visitor only.
+     *
+     * Matches the exact cookie name WordPress core's `post_password_required()`
+     * reads whenever `COOKIEHASH` is defined (preventing sibling sites sharing
+     * a parent cookie domain or bogus `wp-postpass_*` headers from defeating
+     * caching), falling back to a hex-hash prefix check only if `COOKIEHASH` is
+     * not defined.
      */
     protected static function hasPostPasswordCookie(): bool
     {
+        if (defined('COOKIEHASH') && COOKIEHASH !== '') {
+            $value = $_COOKIE['wp-postpass_'.COOKIEHASH] ?? null;
+
+            return is_string($value) && trim($value) !== '';
+        }
+
         foreach ($_COOKIE as $name => $value) {
-            if (is_string($name) && str_starts_with($name, 'wp-postpass_') && $value !== '' && $value !== null) {
+            if (is_string($name) && preg_match('/^wp-postpass_[0-9a-f]+$/i', $name) && is_string($value) && trim($value) !== '') {
                 return true;
             }
         }

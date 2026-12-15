@@ -53,13 +53,38 @@ class TestCacheability extends WP_UnitTestCase
         }
     }
 
-    public function test_empty_post_password_cookie_does_not_block_caching(): void
+    public function test_empty_or_invalid_post_password_cookie_does_not_block_caching(): void
     {
         $cookie = 'wp-postpass_'.COOKIEHASH;
-        $_COOKIE[$cookie] = '';
 
         try {
+            // Empty string, single space (written by wp_clear_auth_cookie()), and array values.
+            foreach (['', ' ', ['bar']] as $value) {
+                $_COOKIE[$cookie] = $value;
+                $this->assertTrue(Util::isCacheableRequest());
+            }
+
+            unset($_COOKIE[$cookie]);
+
+            // A cookie for a different site's COOKIEHASH is ignored by WordPress core.
+            $_COOKIE['wp-postpass_other'] = 'hashed-password';
             $this->assertTrue(Util::isCacheableRequest());
+        } finally {
+            unset($_COOKIE[$cookie], $_COOKIE['wp-postpass_other']);
+        }
+    }
+
+    public function test_rest_request_with_post_password_cookie_is_never_cacheable(): void
+    {
+        $cookie = 'wp-postpass_'.COOKIEHASH;
+        $request = new WP_REST_Request('GET', '/wp/v2/comments');
+
+        $this->assertTrue(Util::isCacheableRestRequest($request));
+
+        $_COOKIE[$cookie] = 'hashed-password';
+
+        try {
+            $this->assertFalse(Util::isCacheableRestRequest($request));
         } finally {
             unset($_COOKIE[$cookie]);
         }
