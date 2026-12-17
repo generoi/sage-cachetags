@@ -26,13 +26,14 @@ class TestTemplateTags extends RestTestCase
     }
 
     /**
-     * `/no-such-page/?s=x` sets is_page() and is_search() with no queried
-     * object. WordPress renders the search template, so tag it as one rather
-     * than fataling on the missing page.
+     * `/no-such-page/?s=x` sets is_404(), is_page(), and is_search() with no
+     * queried object. WordPress's template-loader checks is_404() before
+     * is_search(), so it renders the 404 template with no tags rather than
+     * fataling on the missing page.
      */
-    public function test_search_on_a_missing_page_is_tagged_as_search(): void
+    public function test_search_on_a_missing_page_is_treated_as_404(): void
     {
-        $this->assertSame(['archive:post'], $this->templateTags(home_url('/?pagename=no-such-page&s=x')));
+        $this->assertSame([], $this->templateTags(home_url('/?pagename=no-such-page&s=x')));
     }
 
     public function test_search_on_a_missing_term_is_tagged_as_search(): void
