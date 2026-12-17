@@ -108,7 +108,10 @@ class Core implements Action
     {
         switch (true) {
             case is_feed():
-                // Skip feeds
+            case is_404():
+                // Skip feeds and 404 responses (WP_Query can leave
+                // is_category/is_tag/is_tax/is_single/is_page true on a 404
+                // with get_queried_object() === null).
                 break;
             case is_search():
                 // Checked before the singular and term cases, as template-loader
@@ -118,15 +121,21 @@ class Core implements Action
                 break;
             case is_single():
             case is_page():
-                $this->cacheTags->add(CoreTags::queriedObject());
+                $object = \get_queried_object();
+                if ($object instanceof WP_Post) {
+                    $this->cacheTags->add(CoreTags::queriedObject($object));
+                }
                 break;
             case is_category():
             case is_tag():
             case is_tax():
-                $this->cacheTags->add([
-                    ...CoreTags::queriedObject(),
-                    ...CoreTags::taxonomy(\get_queried_object()->taxonomy),
-                ]);
+                $object = \get_queried_object();
+                if ($object instanceof WP_Term) {
+                    $this->cacheTags->add([
+                        ...CoreTags::queriedObject($object),
+                        ...CoreTags::taxonomy($object->taxonomy),
+                    ]);
+                }
                 break;
             case is_home():
                 $this->cacheTags->add(CoreTags::archive('post'));
@@ -138,7 +147,10 @@ class Core implements Action
                 $this->cacheTags->add(CoreTags::users(get_query_var('author')));
                 break;
             case is_attachment():
-                $this->cacheTags->add(CoreTags::queriedObject());
+                $object = \get_queried_object();
+                if ($object instanceof WP_Post) {
+                    $this->cacheTags->add(CoreTags::queriedObject($object));
+                }
                 break;
             case is_date():
                 // Listings of any post that publishes/unpublishes into them.

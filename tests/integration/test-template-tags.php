@@ -40,6 +40,43 @@ class TestTemplateTags extends RestTestCase
         $this->assertSame(['archive:post'], $this->templateTags(home_url('/?category_name=no-such-term&s=x')));
     }
 
+    public function test_missing_term_404_does_not_throw(): void
+    {
+        $this->assertSame([], $this->templateTags(home_url('/?category_name=no-such-term')));
+    }
+
+    public function test_taxonomy_query_with_null_queried_object_does_not_throw(): void
+    {
+        $this->resetCacheTags();
+        $this->go_to(home_url('/?category_name=no-such-term'));
+
+        global $wp_query;
+        $wp_query->is_404 = false;
+        $wp_query->is_category = true;
+        $wp_query->queried_object = null;
+        $wp_query->queried_object_id = 0;
+
+        (new Core($this->cacheTags))->addTemplateCacheTags();
+
+        $this->assertSame([], $this->cacheTags->get());
+    }
+
+    public function test_singular_query_with_null_queried_object_does_not_throw(): void
+    {
+        $this->resetCacheTags();
+        $this->go_to(home_url('/'));
+
+        global $wp_query;
+        $wp_query->is_404 = false;
+        $wp_query->is_single = true;
+        $wp_query->queried_object = null;
+        $wp_query->queried_object_id = 0;
+
+        (new Core($this->cacheTags))->addTemplateCacheTags();
+
+        $this->assertSame([], $this->cacheTags->get());
+    }
+
     public function test_date_archive_is_tagged(): void
     {
         self::factory()->post->create(['post_status' => 'publish', 'post_date' => '2020-01-15 12:00:00']);
