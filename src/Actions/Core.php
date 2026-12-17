@@ -110,6 +110,11 @@ class Core implements Action
             case is_feed():
                 // Skip feeds
                 break;
+            case is_404():
+                // Checked before singular and term cases, as template-loader
+                // does: a nonexistent taxonomy term sets is_tax()/is_category()
+                // alongside is_404() with no queried object.
+                break;
             case is_search():
                 // Checked before the singular and term cases, as template-loader
                 // does: `/no-such-page/?s=x` sets is_page() and is_search() with
@@ -118,15 +123,20 @@ class Core implements Action
                 break;
             case is_single():
             case is_page():
-                $this->cacheTags->add(CoreTags::queriedObject());
+                if (\get_queried_object() instanceof WP_Post) {
+                    $this->cacheTags->add(CoreTags::queriedObject());
+                }
                 break;
             case is_category():
             case is_tag():
             case is_tax():
-                $this->cacheTags->add([
-                    ...CoreTags::queriedObject(),
-                    ...CoreTags::taxonomy(\get_queried_object()->taxonomy),
-                ]);
+                $term = \get_queried_object();
+                if ($term instanceof WP_Term) {
+                    $this->cacheTags->add([
+                        ...CoreTags::queriedObject($term),
+                        ...CoreTags::taxonomy($term->taxonomy),
+                    ]);
+                }
                 break;
             case is_home():
                 $this->cacheTags->add(CoreTags::archive('post'));
