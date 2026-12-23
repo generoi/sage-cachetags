@@ -469,7 +469,12 @@ theme block using that context is tagged too), plus `term:{id}:full` for
 `core/term-count`. A Query Loop filtered by terms (its taxonomy filter, or
 `tax_query` / `category__in`-style vars another `query_loop_block_query_vars`
 filter adds) is tagged with each term's `term:{id}:full`, so a post joining or
-leaving one of them purges it.
+leaving one of them purges it. Breadcrumbs (`core/breadcrumbs`) are tagged with
+the terms and posts they name: on a term archive the term's ancestors, on a post
+its ancestors and every term of it in a public taxonomy (the one the trail shows
+may be any of them) with their ancestors. A navigation link or submenu to a term
+(`kind: taxonomy`) is tagged `term:{id}`, as one to a post is `post:{id}`, so
+renaming or moving the term purges the pages showing the link.
 
 ### Feeds and sitemaps
 
