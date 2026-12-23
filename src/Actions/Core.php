@@ -32,6 +32,15 @@ class Core implements Action
     /** Comment ids already tagged from a block this request. */
     protected array $taggedBlockComments = [];
 
+    /** Term ids already tagged from a block this request (a Term Template's termId context). */
+    protected array $taggedBlockTerms = [];
+
+    /**
+     * WP_Query vars that take term ids, which a query_loop_block_query_vars
+     * filter can set on a Query Loop.
+     */
+    const TERM_ID_QUERY_VARS = ['category__in', 'category__not_in', 'category__and', 'tag__in', 'tag__not_in', 'tag__and'];
+
     /**
      * Term name, slug and parent before wp_update_term() writes them, to compare
      * in onMenuLinkedTermEdited().
@@ -55,6 +64,8 @@ class Core implements Action
     {
         \add_action('template_redirect', [$this, 'addTemplateCacheTags']);
         \add_filter('render_block', [$this, 'addBlockCacheTags'], 10, 3);
+        // Last, to see the terms other filters narrow the query to.
+        \add_filter('query_loop_block_query_vars', [$this, 'addQueryLoopCacheTags'], PHP_INT_MAX);
         \add_filter('wp_nav_menu_args', [$this, 'addNavMenuCacheTags']);
         // block_template_part() goes through get_block_template(); the
         // core/template-part block doesn't (tagged in addBlockCacheTags).
@@ -213,6 +224,13 @@ class Core implements Action
             $tags[] = CoreTags::comments($instance->context['commentId']);
         }
 
+        // Blocks in a Term Template (term name, description, count, a block
+        // bound to term data) show the term in their context.
+        if (isset($instance->context['termId']) && ! isset($this->taggedBlockTerms[$instance->context['termId']])) {
+            $this->taggedBlockTerms[$instance->context['termId']] = true;
+            $tags[] = CoreTags::terms((int) $instance->context['termId']);
+        }
+
         if (isset($attributes['ref'])) {
             // @note that these realistically these might be deleted and point to unexisting posts
             $tags[] = CoreTags::posts($attributes['ref']);
@@ -272,7 +290,25 @@ class Core implements Action
                 }
                 break;
             case 'core/query':
+                // The terms it's filtered by are tagged in addQueryLoopCacheTags.
+                // An inherited query on a term archive is the main query, whose
+                // term addTemplateCacheTags tags.
                 $tags[] = CoreTags::archive($attributes['query']['postType'] ?? 'post');
+                break;
+            case 'core/terms-query':
+                // A term added, deleted, emptied, renamed or moved can change
+                // the list; each listed term is tagged via its termId context.
+                $object = get_queried_object();
+                $taxonomy = ! empty($attributes['termQuery']['inherit']) && $object instanceof WP_Term
+                    ? $object->taxonomy
+                    : ($attributes['termQuery']['taxonomy'] ?? 'category');
+                $tags[] = CoreTags::anyTerm($taxonomy);
+                break;
+            case 'core/term-count':
+                // The count changes with the term's posts, which purge its pages.
+                if (isset($instance->context['termId'])) {
+                    $tags[] = CoreTags::termPages((int) $instance->context['termId']);
+                }
                 break;
             case 'core/post-terms':
                 if (! empty($attributes['term'])) {
@@ -293,6 +329,75 @@ class Core implements Action
         $this->cacheTags->add($tags);
 
         return $content;
+    }
+
+    /**
+     * Tag a Query Loop filtered by terms (its taxonomy filter, or terms another
+     * filter adds) with each term's `term:{id}:full`, which a post joining or
+     * leaving the term clears (onTermSet, onPostStatusTransition). Excluded
+     * terms too: a post gaining one leaves the list.
+     *
+     * @param  array<string, mixed>  $query  WP_Query args
+     * @return array<string, mixed>
+     */
+    public function addQueryLoopCacheTags(array $query): array
+    {
+        if (is_admin() || doing_action('wp_after_insert_post')) {
+            return $query;
+        }
+
+        $termIds = [];
+        foreach (self::TERM_ID_QUERY_VARS as $var) {
+            array_push($termIds, ...wp_parse_id_list($query[$var] ?? []));
+        }
+        array_push($termIds, ...$this->taxQueryTermIds((array) ($query['tax_query'] ?? [])));
+
+        $this->cacheTags->add(CoreTags::termPages(array_values(array_unique(array_filter($termIds)))));
+
+        return $query;
+    }
+
+    /**
+     * The term ids of a tax_query's clauses, nested ones included.
+     *
+     * @param  array<mixed>  $taxQuery
+     * @return int[]
+     */
+    protected function taxQueryTermIds(array $taxQuery): array
+    {
+        $termIds = [];
+        foreach ($taxQuery as $clause) {
+            if (! is_array($clause)) {
+                continue;
+            }
+
+            if (! isset($clause['taxonomy'])) {
+                array_push($termIds, ...$this->taxQueryTermIds($clause));
+
+                continue;
+            }
+
+            if (empty($clause['terms'])) {
+                continue;
+            }
+
+            $field = $clause['field'] ?? 'term_id';
+            if ($field === 'term_id') {
+                array_push($termIds, ...wp_parse_id_list($clause['terms']));
+            } elseif (in_array($field, ['slug', 'name', 'term_taxonomy_id'], true)) {
+                $ids = get_terms([
+                    'taxonomy' => $clause['taxonomy'],
+                    $field => (array) $clause['terms'],
+                    'fields' => 'ids',
+                    'hide_empty' => false,
+                ]);
+                if (is_array($ids)) {
+                    array_push($termIds, ...array_map('intval', $ids));
+                }
+            }
+        }
+
+        return $termIds;
     }
 
     /**

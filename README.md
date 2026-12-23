@@ -463,6 +463,14 @@ while the location is empty; tag a theme's own location renders (e.g. Navi) with
 returns no tags for a menu that doesn't exist (a location pointing at a deleted
 menu), since nothing renders.
 
+A Terms Query (`core/terms-query`) is tagged `taxonomy:{tax}:any`, and each term
+its Term Template renders `term:{id}` (from the `termId` block context, so a
+theme block using that context is tagged too), plus `term:{id}:full` for
+`core/term-count`. A Query Loop filtered by terms (its taxonomy filter, or
+`tax_query` / `category__in`-style vars another `query_loop_block_query_vars`
+filter adds) is tagged with each term's `term:{id}:full`, so a post joining or
+leaving one of them purges it.
+
 ### Feeds and sitemaps
 
 Core skips RSS feeds and XML sitemaps. The `Feed` and `Sitemap` actions, enabled
