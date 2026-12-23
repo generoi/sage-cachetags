@@ -171,6 +171,100 @@ class TestBlockTags extends RestTestCase
         $this->assertContains("term:{$categoryId}:full", $this->cacheTags->get());
     }
 
+    /** Tags of a Breadcrumbs block rendered for a post, as in a single template. */
+    private function postBreadcrumbsTags(int $postId): array
+    {
+        $this->go_to(get_permalink($postId));
+        $this->resetCacheTags();
+        (new WP_Block(['blockName' => 'core/breadcrumbs', 'attrs' => []], ['postId' => $postId, 'postType' => get_post_type($postId)]))->render();
+
+        return $this->cacheTags->get();
+    }
+
+    public function test_breadcrumbs_on_a_post_tag_its_terms_and_their_ancestors(): void
+    {
+        $this->requireBlocks('core/breadcrumbs');
+        $parentId = self::factory()->category->create();
+        $childId = self::factory()->category->create(['parent' => $parentId]);
+        $postId = self::factory()->post->create(['post_status' => 'publish', 'post_category' => [$childId]]);
+
+        $tags = $this->postBreadcrumbsTags($postId);
+
+        $this->assertContains("term:{$childId}", $tags);
+        $this->assertContains("term:{$parentId}", $tags);
+    }
+
+    public function test_renaming_a_terms_ancestor_purges_the_posts_breadcrumbs(): void
+    {
+        $this->requireBlocks('core/breadcrumbs');
+        $parentId = self::factory()->category->create();
+        $childId = self::factory()->category->create(['parent' => $parentId]);
+        $postId = self::factory()->post->create(['post_status' => 'publish', 'post_category' => [$childId]]);
+        $rendered = $this->postBreadcrumbsTags($postId);
+
+        $this->resetCacheTags();
+        wp_update_term($parentId, 'category', ['name' => 'Renamed parent']);
+
+        $this->assertContains("term:{$parentId}", array_intersect($rendered, $this->queuedPurgeTags()));
+    }
+
+    public function test_breadcrumbs_on_a_page_tag_its_ancestors(): void
+    {
+        $this->requireBlocks('core/breadcrumbs');
+        $grandparentId = self::factory()->post->create(['post_type' => 'page', 'post_status' => 'publish']);
+        $parentId = self::factory()->post->create(['post_type' => 'page', 'post_status' => 'publish', 'post_parent' => $grandparentId]);
+        $pageId = self::factory()->post->create(['post_type' => 'page', 'post_status' => 'publish', 'post_parent' => $parentId]);
+
+        $tags = $this->postBreadcrumbsTags($pageId);
+
+        $this->assertContains("post:{$parentId}", $tags);
+        $this->assertContains("post:{$grandparentId}", $tags);
+    }
+
+    public function test_breadcrumbs_on_a_term_archive_tag_the_terms_ancestors(): void
+    {
+        $this->requireBlocks('core/breadcrumbs');
+        $parentId = self::factory()->category->create();
+        $childId = self::factory()->category->create(['parent' => $parentId]);
+        self::factory()->post->create(['post_status' => 'publish', 'post_category' => [$childId]]);
+        $this->go_to(get_category_link($childId));
+
+        $this->assertContains("term:{$parentId}", $this->renderedTags('<!-- wp:breadcrumbs /-->'));
+    }
+
+    public function test_navigation_links_to_a_term_tag_the_term(): void
+    {
+        $termId = self::factory()->category->create();
+        $attrs = wp_json_encode(['label' => 'News', 'type' => 'category', 'id' => $termId, 'url' => get_category_link($termId), 'kind' => 'taxonomy']);
+
+        $this->assertContains("term:{$termId}", $this->renderedTags("<!-- wp:navigation-link {$attrs} /-->"));
+        $this->assertContains("term:{$termId}", $this->renderedTags("<!-- wp:navigation-submenu {$attrs} /-->"));
+    }
+
+    public function test_navigation_submenu_to_a_post_tags_the_post(): void
+    {
+        $postId = self::factory()->post->create(['post_type' => 'page', 'post_status' => 'publish']);
+        $attrs = wp_json_encode(['label' => 'About', 'type' => 'page', 'id' => $postId, 'url' => get_permalink($postId), 'kind' => 'post-type']);
+
+        $this->assertContains("post:{$postId}", $this->renderedTags("<!-- wp:navigation-submenu {$attrs} /-->"));
+    }
+
+    public function test_a_linked_terms_slug_or_parent_change_purges_the_navigation_link(): void
+    {
+        $termId = self::factory()->category->create();
+        $parentId = self::factory()->category->create();
+        $attrs = wp_json_encode(['label' => 'News', 'type' => 'category', 'id' => $termId, 'url' => get_category_link($termId), 'kind' => 'taxonomy']);
+        $rendered = $this->renderedTags("<!-- wp:navigation-link {$attrs} /-->");
+
+        $this->resetCacheTags();
+        wp_update_term($termId, 'category', ['slug' => 'renamed-slug']);
+        $this->assertContains("term:{$termId}", array_intersect($rendered, $this->queuedPurgeTags()));
+
+        $this->resetCacheTags();
+        wp_update_term($termId, 'category', ['parent' => $parentId]);
+        $this->assertContains("term:{$termId}", array_intersect($rendered, $this->queuedPurgeTags()));
+    }
+
     public function test_archives_and_calendar_blocks_tag_the_post_archive(): void
     {
         $this->assertContains('archive:post', $this->renderedTags('<!-- wp:archives /-->'));

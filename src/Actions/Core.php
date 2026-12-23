@@ -285,9 +285,19 @@ class Core implements Action
                 $tags[] = CoreTags::archive('comment');
                 break;
             case 'core/navigation-link':
-                if (($attributes['kind'] ?? '') === 'post-type' && ! empty($attributes['id'])) {
-                    $tags[] = CoreTags::posts($attributes['id']);
+            case 'core/navigation-submenu':
+                // The label and link come from the linked post or term (its
+                // term-data binding); term:{id} is cleared on any term edit.
+                if (! empty($attributes['id'])) {
+                    $tags[] = match ($attributes['kind'] ?? '') {
+                        'post-type' => CoreTags::posts($attributes['id']),
+                        'taxonomy' => CoreTags::terms((int) $attributes['id']),
+                        default => [],
+                    };
                 }
+                break;
+            case 'core/breadcrumbs':
+                $tags[] = $this->breadcrumbsTags($instance);
                 break;
             case 'core/query':
                 // The terms it's filtered by are tagged in addQueryLoopCacheTags.
@@ -329,6 +339,44 @@ class Core implements Action
         $this->cacheTags->add($tags);
 
         return $content;
+    }
+
+    /**
+     * The terms and posts a Breadcrumbs trail names, by their name or title and
+     * link: a term archive's ancestor terms (the term itself is the page's), or
+     * a post's ancestors and every term of it the trail can pick (core shows one
+     * of the first public taxonomy that has any, which a filter can change)
+     * with their ancestors. Which term is picked changes with the post's terms,
+     * which purge the post:{id} its postId context carries.
+     *
+     * @return Tag[]
+     */
+    protected function breadcrumbsTags(WP_Block $instance): array
+    {
+        $object = get_queried_object();
+        if (is_archive() && $object instanceof WP_Term) {
+            return CoreTags::terms(get_ancestors($object->term_id, $object->taxonomy, 'taxonomy'));
+        }
+
+        $postId = (int) ($instance->context['postId'] ?? 0);
+        $postType = (string) ($instance->context['postType'] ?? '');
+        if (! $postId || $postType === '' || is_archive() || is_search() || is_home() || is_front_page()) {
+            return [];
+        }
+
+        $termIds = [];
+        $taxonomies = wp_filter_object_list(get_object_taxonomies($postType, 'objects'), ['publicly_queryable' => true, 'show_in_rest' => true]);
+        foreach ($taxonomies as $taxonomy) {
+            $terms = get_the_terms($postId, $taxonomy->name);
+            if (is_array($terms)) {
+                array_push($termIds, ...$this->termIdsWithAncestors(wp_list_pluck($terms, 'term_id'), $taxonomy->name));
+            }
+        }
+
+        return [
+            ...CoreTags::posts(get_post_ancestors($postId)),
+            ...CoreTags::terms(array_values(array_unique($termIds))),
+        ];
     }
 
     /**
