@@ -15,7 +15,12 @@ use Genero\Sage\CacheTags\Bootstrap;
 use Genero\Sage\CacheTags\Concerns\CreatesDatabaseTable;
 use Genero\Sage\CacheTags\Stores\WordpressDbStore;
 
-require_once dirname(__DIR__).'/vendor/autoload.php';
+if (file_exists($autoload = dirname(__DIR__).'/vendor/autoload.php')) {
+    require_once $autoload;
+}
+
+// bootstrap-site.php points this to a site's own.
+$pluginsDir ??= dirname(__DIR__, 2);
 
 // Give access to tests_add_filter().
 require_once getenv('WP_PHPUNIT__DIR').'/includes/functions.php';
@@ -26,13 +31,13 @@ if (! defined('PLL_ADMIN')) {
     define('PLL_ADMIN', true);
 }
 
-tests_add_filter('muplugins_loaded', function (): void {
+tests_add_filter('muplugins_loaded', function () use ($pluginsDir): void {
     // wp-phpunit uses a fresh DB where no plugins are "activated"; require any
     // real plugins we integration-test so they initialize during WP boot. Glob
     // the path since wp-env names the dir after the zip (e.g. polylang vs
     // polylang.latest-stable).
     foreach (['woocommerce*/woocommerce.php', 'polylang*/polylang.php'] as $pattern) {
-        foreach (glob(dirname(__DIR__, 2).'/'.$pattern) as $path) {
+        foreach (glob($pluginsDir.'/'.$pattern) as $path) {
             require_once $path;
         }
     }
@@ -64,7 +69,7 @@ tests_add_filter('muplugins_loaded', function (): void {
 });
 
 // Start up the WP testing environment. Buffer its startup banner so stdout is
-// not flushed before header-setting tests (TestLongUrl, TestShutdownSave).
+// not flushed before header-setting tests (LongUrlTest, ShutdownSaveTest).
 ob_start();
 require getenv('WP_PHPUNIT__DIR').'/includes/bootstrap.php';
 ob_end_clean();
