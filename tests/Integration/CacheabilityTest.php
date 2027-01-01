@@ -19,6 +19,17 @@ class CacheabilityTest extends WP_UnitTestCase
     {
         parent::set_up();
         $this->set_permalink_structure('/%postname%/');
+        // is_admin_bar_showing() caches its verdict in the $show_admin_bar
+        // global, which WP_UnitTestCase does not reset when backupGlobals is
+        // false. Reset it so a test enabling the admin bar cannot poison later
+        // cacheability checks when no plugin filters show_admin_bar.
+        $GLOBALS['show_admin_bar'] = null;
+    }
+
+    public function tear_down(): void
+    {
+        $GLOBALS['show_admin_bar'] = null;
+        parent::tear_down();
     }
 
     // --- Util::isCacheableRequest ------------------------------------------
