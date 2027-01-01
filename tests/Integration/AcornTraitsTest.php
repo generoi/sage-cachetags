@@ -18,7 +18,7 @@ use Roots\Acorn\View\Composer;
 // Roots\app() delegates to the global app() helper, which a real Acorn/Laravel
 // boot provides. Define the standard resolver so the traits run as they would
 // in production.
-if (! function_exists('app')) {
+if (! function_exists('app') && class_exists(Container::class)) {
     function app($abstract = null, array $parameters = [])
     {
         $container = Container::getInstance();
@@ -27,19 +27,21 @@ if (! function_exists('app')) {
     }
 }
 
-/**
- * A Sage view composer using ComposerCacheTags: when its Blade view is composed,
- * its cache tags are registered.
- */
-class CacheTagComposerFixture extends Composer
-{
-    use ComposerCacheTags;
-
-    protected static $views = ['cachetag-composer'];
-
-    public function cacheTags(ViewContract $view): array
+if (class_exists(Composer::class)) {
+    /**
+     * A Sage view composer using ComposerCacheTags: when its Blade view is composed,
+     * its cache tags are registered.
+     */
+    class CacheTagComposerFixture extends Composer
     {
-        return ['post:42', 'term:7'];
+        use ComposerCacheTags;
+
+        protected static $views = ['cachetag-composer'];
+
+        public function cacheTags(ViewContract $view): array
+        {
+            return ['post:42', 'term:7'];
+        }
     }
 }
 
@@ -74,20 +76,26 @@ class CacheTagBlockFixture extends FakeAcfBlockBase
  */
 class AcornTraitsTest extends WP_UnitTestCase
 {
+    private bool $containerSaved = false;
+
     private $previousContainer;
 
     public function set_up(): void
     {
         parent::set_up();
-        if (! class_exists(Factory::class) || ! class_exists(Composer::class)) {
+        if (! class_exists(Container::class) || ! class_exists(Factory::class) || ! class_exists(Composer::class)) {
             $this->markTestSkipped('Acorn / Illuminate view is not installed.');
         }
         $this->previousContainer = Container::getInstance();
+        $this->containerSaved = true;
     }
 
     public function tear_down(): void
     {
-        Container::setInstance($this->previousContainer);
+        if ($this->containerSaved) {
+            Container::setInstance($this->previousContainer);
+            $this->containerSaved = false;
+        }
         parent::tear_down();
     }
 
