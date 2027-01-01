@@ -14,20 +14,68 @@ class CloudflareInvalidatorTest extends WP_UnitTestCase
 
     const RATE_LIMITED = [429, '{"success":false,"errors":[{"code":1134,"message":"rate limit reached"}]}', ['retry-after' => '3']];
 
+    /** @var array<string, array{getenv: string|false, hasEnv: bool, env: mixed, hasServer: bool, server: mixed}> */
+    private array $savedEnv = [];
+
     public function set_up(): void
     {
         parent::set_up();
-        putenv('CLOUDFLARE_API_TOKEN=secret-token');
-        putenv('CLOUDFLARE_ZONE_IDS=zone-a, zone-b');
+        $this->setEnv('CLOUDFLARE_API_TOKEN', 'secret-token');
+        $this->setEnv('CLOUDFLARE_ZONE_IDS', 'zone-a, zone-b');
         $this->clearDeferred();
     }
 
     public function tear_down(): void
     {
-        putenv('CLOUDFLARE_API_TOKEN');
-        putenv('CLOUDFLARE_ZONE_IDS');
+        $this->restoreEnv();
         $this->clearDeferred();
         parent::tear_down();
+    }
+
+    private function setEnv(string $name, ?string $value): void
+    {
+        if (! array_key_exists($name, $this->savedEnv)) {
+            $this->savedEnv[$name] = [
+                'getenv' => getenv($name),
+                'hasEnv' => array_key_exists($name, $_ENV),
+                'env' => $_ENV[$name] ?? null,
+                'hasServer' => array_key_exists($name, $_SERVER),
+                'server' => $_SERVER[$name] ?? null,
+            ];
+        }
+
+        if ($value === null) {
+            putenv($name);
+            unset($_ENV[$name], $_SERVER[$name]);
+        } else {
+            putenv("{$name}={$value}");
+            $_ENV[$name] = $_SERVER[$name] = $value;
+        }
+    }
+
+    private function restoreEnv(): void
+    {
+        foreach ($this->savedEnv as $name => $prior) {
+            if ($prior['getenv'] === false) {
+                putenv($name);
+            } else {
+                putenv("{$name}={$prior['getenv']}");
+            }
+
+            if ($prior['hasEnv']) {
+                $_ENV[$name] = $prior['env'];
+            } else {
+                unset($_ENV[$name]);
+            }
+
+            if ($prior['hasServer']) {
+                $_SERVER[$name] = $prior['server'];
+            } else {
+                unset($_SERVER[$name]);
+            }
+        }
+
+        $this->savedEnv = [];
     }
 
     private function clearDeferred(): void
@@ -366,7 +414,7 @@ class CloudflareInvalidatorTest extends WP_UnitTestCase
 
     public function test_without_configuration_nothing_is_sent_and_it_fails(): void
     {
-        putenv('CLOUDFLARE_ZONE_IDS');
+        $this->setEnv('CLOUDFLARE_ZONE_IDS', null);
         $invalidator = $this->invalidator(fn () => self::OK);
 
         $this->assertFalse($invalidator->clear([], ['post:1']));
