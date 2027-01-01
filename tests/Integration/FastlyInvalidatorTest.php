@@ -12,20 +12,68 @@ class FastlyInvalidatorTest extends WP_UnitTestCase
 {
     private array $requests = [];
 
+    /** @var array<string, array{getenv: string|false, hasEnv: bool, env: mixed, hasServer: bool, server: mixed}> */
+    private array $savedEnv = [];
+
     public function set_up(): void
     {
         parent::set_up();
-        putenv('FASTLY_SERVICE_ID=svc-test');
-        putenv('FASTLY_API_KEY=secret-key');
+        $this->setEnv('FASTLY_SERVICE_ID', 'svc-test');
+        $this->setEnv('FASTLY_API_KEY', 'secret-key');
         $this->requests = [];
         add_filter('pre_http_request', [$this, 'capture'], 10, 3);
     }
 
     public function tear_down(): void
     {
-        putenv('FASTLY_SERVICE_ID');
-        putenv('FASTLY_API_KEY');
+        $this->restoreEnv();
         parent::tear_down();
+    }
+
+    private function setEnv(string $name, ?string $value): void
+    {
+        if (! array_key_exists($name, $this->savedEnv)) {
+            $this->savedEnv[$name] = [
+                'getenv' => getenv($name),
+                'hasEnv' => array_key_exists($name, $_ENV),
+                'env' => $_ENV[$name] ?? null,
+                'hasServer' => array_key_exists($name, $_SERVER),
+                'server' => $_SERVER[$name] ?? null,
+            ];
+        }
+
+        if ($value === null) {
+            putenv($name);
+            unset($_ENV[$name], $_SERVER[$name]);
+        } else {
+            putenv("{$name}={$value}");
+            $_ENV[$name] = $_SERVER[$name] = $value;
+        }
+    }
+
+    private function restoreEnv(): void
+    {
+        foreach ($this->savedEnv as $name => $prior) {
+            if ($prior['getenv'] === false) {
+                putenv($name);
+            } else {
+                putenv("{$name}={$prior['getenv']}");
+            }
+
+            if ($prior['hasEnv']) {
+                $_ENV[$name] = $prior['env'];
+            } else {
+                unset($_ENV[$name]);
+            }
+
+            if ($prior['hasServer']) {
+                $_SERVER[$name] = $prior['server'];
+            } else {
+                unset($_SERVER[$name]);
+            }
+        }
+
+        $this->savedEnv = [];
     }
 
     public function capture($pre, $args, $url)
@@ -240,8 +288,8 @@ class FastlyInvalidatorTest extends WP_UnitTestCase
 
     public function test_without_configuration_nothing_is_sent_and_it_fails(): void
     {
-        putenv('FASTLY_SERVICE_ID');
-        putenv('FASTLY_API_KEY');
+        $this->setEnv('FASTLY_SERVICE_ID', null);
+        $this->setEnv('FASTLY_API_KEY', null);
 
         $this->assertFalse((new FastlyCacheInvalidator)->clear([], ['post:1']));
         $this->assertFalse((new FastlyCacheInvalidator)->flush());
