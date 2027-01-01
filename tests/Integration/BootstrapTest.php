@@ -415,8 +415,8 @@ class BootstrapTest extends WP_UnitTestCase
         $this->assertContains('page', $cacheTags->get());
     }
 
-    // WooCommerce + Polylang are loaded in the test env, so with detection on
-    // they are auto-appended (the safety footgun fix).
+    // Integration plugins active in the current env are auto-appended when
+    // detection is on (the safety footgun fix); inactive ones stay absent.
     public function test_auto_enables_active_integration_plugins(): void
     {
         $bootstrap = (new Bootstrap)->autoDetectActions(true);
@@ -424,11 +424,17 @@ class BootstrapTest extends WP_UnitTestCase
         $withDetected->setAccessible(true);
         $result = $withDetected->invoke($bootstrap, [Core::class]);
 
-        $this->assertContains(WooCommerce::class, $result);
-        $this->assertContains(Polylang::class, $result);
-        // Gravity Forms isn't loaded in the test env, so its detection key (also
-        // wired) stays absent — never falsely appended.
-        $this->assertNotContains(Gravityform::class, $result);
+        foreach ([
+            WooCommerce::class => class_exists('WooCommerce'),
+            Polylang::class => defined('POLYLANG_VERSION'),
+            Gravityform::class => class_exists('GFForms'),
+        ] as $action => $active) {
+            if ($active) {
+                $this->assertContains($action, $result);
+            } else {
+                $this->assertNotContains($action, $result);
+            }
+        }
     }
 
     public function test_nonce_cron_is_unscheduled_when_the_action_is_removed(): void
@@ -489,8 +495,9 @@ class BootstrapTest extends WP_UnitTestCase
         $bootstrap = (new Bootstrap)->autoDetectActions(true);
         $withDetected = new ReflectionMethod(Bootstrap::class, 'withDetectedActions');
         $withDetected->setAccessible(true);
-        $result = $withDetected->invoke($bootstrap, [WooCommerce::class]);
+        $result = $withDetected->invoke($bootstrap, [Feed::class, WooCommerce::class]);
 
+        $this->assertSame(1, count(array_filter($result, fn ($action) => $action === Feed::class)));
         $this->assertSame(1, count(array_filter($result, fn ($action) => $action === WooCommerce::class)));
     }
 
@@ -507,13 +514,19 @@ class BootstrapTest extends WP_UnitTestCase
         try {
             $cacheTags = $bootstrap->bootstrap();
 
+            $this->assertFalse($cacheTags->hasAction(Feed::class), 'not bound before plugins load');
+            $this->assertFalse($cacheTags->hasAction(Sitemap::class), 'not bound before plugins load');
             $this->assertFalse($cacheTags->hasAction(WooCommerce::class), 'not bound before plugins load');
+            $this->assertFalse($cacheTags->hasAction(Polylang::class), 'not bound before plugins load');
             $this->assertSame(0, has_action('plugins_loaded', [$bootstrap, 'bindDetectedActions']));
 
             $bootstrap->bindDetectedActions();
 
-            $this->assertTrue($cacheTags->hasAction(WooCommerce::class));
-            $this->assertTrue($cacheTags->hasAction(Polylang::class));
+            $this->assertTrue($cacheTags->hasAction(Feed::class));
+            $this->assertTrue($cacheTags->hasAction(Sitemap::class));
+            $this->assertSame(class_exists('WooCommerce'), $cacheTags->hasAction(WooCommerce::class));
+            $this->assertSame(defined('POLYLANG_VERSION'), $cacheTags->hasAction(Polylang::class));
+            $this->assertSame(class_exists('GFForms'), $cacheTags->hasAction(Gravityform::class));
         } finally {
             remove_action('plugins_loaded', [$bootstrap, 'bindDetectedActions'], 0);
             if ($fired !== null) {
@@ -526,9 +539,11 @@ class BootstrapTest extends WP_UnitTestCase
     {
         $cacheTags = (new Bootstrap)->store(TransientStore::class)->actions([Core::class])->bootstrap();
 
-        $this->assertTrue($cacheTags->hasAction(WooCommerce::class));
-        $this->assertTrue($cacheTags->hasAction(Polylang::class));
-        $this->assertFalse($cacheTags->hasAction(Gravityform::class), 'Gravity Forms is not loaded in the test env');
+        $this->assertTrue($cacheTags->hasAction(Feed::class));
+        $this->assertTrue($cacheTags->hasAction(Sitemap::class));
+        $this->assertSame(class_exists('WooCommerce'), $cacheTags->hasAction(WooCommerce::class));
+        $this->assertSame(defined('POLYLANG_VERSION'), $cacheTags->hasAction(Polylang::class));
+        $this->assertSame(class_exists('GFForms'), $cacheTags->hasAction(Gravityform::class));
     }
 
     public function test_second_bootstrap_is_a_noop_and_does_not_duplicate_hooks(): void
