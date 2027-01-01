@@ -7,6 +7,7 @@ use Genero\Sage\CacheTags\Invalidators\DebugCacheInvalidator;
 use Genero\Sage\CacheTags\Stores\TransientStore;
 use Illuminate\Config\Repository;
 use Illuminate\Container\Container;
+use Illuminate\Support\ServiceProvider;
 
 /**
  * The Acorn service provider wires CacheTags from config, mirroring the
@@ -16,21 +17,27 @@ use Illuminate\Container\Container;
  */
 class ServiceProviderTest extends WP_UnitTestCase
 {
-    private ?CacheTags $saved;
+    private bool $savedSet = false;
+
+    private ?CacheTags $saved = null;
 
     public function set_up(): void
     {
         parent::set_up();
-        if (! class_exists(Container::class)) {
+        if (! class_exists(Container::class) || ! class_exists(Repository::class) || ! class_exists(ServiceProvider::class)) {
             $this->markTestSkipped('Acorn/Illuminate is not installed in this environment.');
         }
         $this->saved = $this->prop()->getValue();
+        $this->savedSet = true;
         $this->prop()->setValue(null, null);
     }
 
     public function tear_down(): void
     {
-        $this->prop()->setValue(null, $this->saved);
+        if ($this->savedSet) {
+            $this->prop()->setValue(null, $this->saved);
+            $this->savedSet = false;
+        }
         parent::tear_down();
     }
 

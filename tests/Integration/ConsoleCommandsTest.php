@@ -14,6 +14,7 @@ use Genero\Sage\CacheTags\Stores\WordpressDbStore;
 use Illuminate\Console\Command;
 use Illuminate\Container\Container;
 use Kinsta\Cache_Purge;
+use Roots\Acorn\Console\Commands\Command as AcornCommand;
 use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Output\BufferedOutput;
 
@@ -29,14 +30,20 @@ use Symfony\Component\Console\Output\BufferedOutput;
  */
 class ConsoleCommandsTest extends WP_UnitTestCase
 {
-    private ?CacheTags $saved;
+    private bool $savedSet = false;
 
-    private Container $container;
+    private ?CacheTags $saved = null;
+
+    private ?Container $container = null;
 
     public function set_up(): void
     {
         parent::set_up();
+        if (! class_exists(Container::class) || ! class_exists(Command::class) || ! class_exists(AcornCommand::class)) {
+            $this->markTestSkipped('Acorn / Illuminate console is not installed.');
+        }
         $this->saved = $this->prop()->getValue();
+        $this->savedSet = true;
         $this->prop()->setValue(null, null);
 
         $cacheTags = CacheTags::make(new CacheTagStore, false, 'Cache-Tag', [new DebugCacheInvalidator]);
@@ -55,7 +62,10 @@ class ConsoleCommandsTest extends WP_UnitTestCase
 
     public function tear_down(): void
     {
-        $this->prop()->setValue(null, $this->saved);
+        if ($this->savedSet) {
+            $this->prop()->setValue(null, $this->saved);
+            $this->savedSet = false;
+        }
         parent::tear_down();
     }
 
