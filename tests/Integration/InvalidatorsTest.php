@@ -74,8 +74,19 @@ class InvalidatorsTest extends WP_UnitTestCase
         unset($GLOBALS['cache_rebuild_files'], $GLOBALS['wp_cache_no_cache_for_get']);
     }
 
+    private function requireStubs(string ...$functions): void
+    {
+        foreach ($functions as $function) {
+            if (! function_exists($function) || (new ReflectionFunction($function))->getFileName() !== __FILE__) {
+                $this->markTestSkipped("Real {$function}() is loaded; stub-based test skipped.");
+            }
+        }
+    }
+
     public function test_siteground_purges_each_url_under_the_threshold(): void
     {
+        $this->requireStubs('sg_cachepress_purge_cache');
+
         (new SiteGroundCacheInvalidator)->clear(['/a/', '/b/'], ['post:1']);
 
         $this->assertSame(['/a/', '/b/'], $GLOBALS['__sg_calls']);
@@ -83,6 +94,8 @@ class InvalidatorsTest extends WP_UnitTestCase
 
     public function test_siteground_bulk_flushes_over_the_threshold(): void
     {
+        $this->requireStubs('sg_cachepress_purge_cache');
+
         add_filter('cachetags/siteground-bulk-purge-threshold', fn () => 1);
 
         (new SiteGroundCacheInvalidator)->clear(['/a/', '/b/'], ['post:1']);
@@ -93,6 +106,8 @@ class InvalidatorsTest extends WP_UnitTestCase
 
     public function test_supercache_purges_each_url_and_flushes(): void
     {
+        $this->requireStubs('wpsc_delete_url_cache', 'wp_cache_clear_cache');
+
         $invalidator = new SuperCacheInvalidator;
 
         $this->assertTrue($invalidator->clear(['/a/', '/b/'], ['post:1']));
@@ -116,6 +131,8 @@ class InvalidatorsTest extends WP_UnitTestCase
 
     public function test_supercache_bulk_flushes_over_the_threshold(): void
     {
+        $this->requireStubs('wpsc_delete_url_cache', 'wp_cache_clear_cache');
+
         add_filter('cachetags/supercache-bulk-purge-threshold', fn () => 2);
 
         $invalidator = new SuperCacheInvalidator;
@@ -127,6 +144,8 @@ class InvalidatorsTest extends WP_UnitTestCase
 
     public function test_supercache_ignores_query_string_urls_when_counting_toward_threshold(): void
     {
+        $this->requireStubs('wpsc_delete_url_cache', 'wp_cache_clear_cache');
+
         add_filter('cachetags/supercache-bulk-purge-threshold', fn () => 2);
 
         $invalidator = new SuperCacheInvalidator;
@@ -138,6 +157,8 @@ class InvalidatorsTest extends WP_UnitTestCase
 
     public function test_supercache_skips_query_string_urls(): void
     {
+        $this->requireStubs('wpsc_delete_url_cache');
+
         // wpsc_delete_url_cache() returns false for these, which would fail the
         // purge and leave the rows in the store.
         $this->assertTrue((new SuperCacheInvalidator)->clear(['/a/', '/?s=x'], ['post:1']));
@@ -151,6 +172,8 @@ class InvalidatorsTest extends WP_UnitTestCase
 
     public function test_supercache_force_deletes_remaining_files_when_rebuild_files_is_off(): void
     {
+        $this->requireStubs('wpsc_delete_url_cache', 'wpsc_delete_files', 'get_supercache_dir');
+
         $base = sys_get_temp_dir().'/wpsc-test-'.uniqid();
         $urlDir = $base.'/sv/recept/fresh-recipe/';
         mkdir($urlDir, 0777, true);
@@ -173,6 +196,8 @@ class InvalidatorsTest extends WP_UnitTestCase
 
     public function test_supercache_does_not_force_delete_when_rebuild_files_is_enabled(): void
     {
+        $this->requireStubs('wpsc_delete_url_cache', 'wpsc_delete_files', 'get_supercache_dir');
+
         $base = sys_get_temp_dir().'/wpsc-test-'.uniqid();
         $urlDir = $base.'/sv/recept/fresh-recipe/';
         mkdir($urlDir, 0777, true);
