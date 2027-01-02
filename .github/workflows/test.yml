@@ -41,7 +41,12 @@ jobs:
         run: composer lint
 
       - name: Start wp-env
-        run: npx @wordpress/env@latest start
+        run: |
+          for attempt in 1 2 3; do
+            npx @wordpress/env@latest start && break
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            sleep 5
+          done
 
       # wp-env installs single-site; convert the test install so the network
       # tables and constants exist for the multisite-only tests (@group multisite).
