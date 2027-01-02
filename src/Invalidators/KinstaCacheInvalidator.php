@@ -41,7 +41,7 @@ class KinstaCacheInvalidator implements Invalidator
      */
     public function clear(array $urls, array $tags): bool
     {
-        if (defined('KINSTAMU_DISABLE_AUTOPURGE') && KINSTAMU_DISABLE_AUTOPURGE === true) {
+        if ($this->isAutopurgeDisabled()) {
             return false;
         }
 
@@ -81,6 +81,15 @@ class KinstaCacheInvalidator implements Invalidator
         }
 
         return apply_filters('KinstaCache/purgeImmediate', $purgeRequest);
+    }
+
+    /**
+     * Whether Kinsta's autopurge kill switch is active. A seam so tests can
+     * exercise clear() in sites that define KINSTAMU_DISABLE_AUTOPURGE=true.
+     */
+    protected function isAutopurgeDisabled(): bool
+    {
+        return defined('KINSTAMU_DISABLE_AUTOPURGE') && KINSTAMU_DISABLE_AUTOPURGE === true;
     }
 
     /**
