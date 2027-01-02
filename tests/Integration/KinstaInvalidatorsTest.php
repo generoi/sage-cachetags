@@ -153,6 +153,11 @@ class KinstaInvalidatorsTest extends WP_UnitTestCase
         {
             public array $posts = [];
 
+            protected function isAutopurgeDisabled(): bool
+            {
+                return false;
+            }
+
             protected function post(string $endpoint, string $body): bool
             {
                 $this->posts[] = [$endpoint, $body];
@@ -175,6 +180,11 @@ class KinstaInvalidatorsTest extends WP_UnitTestCase
 
             /** @var string[] */
             public array $endpoints = [];
+
+            protected function isAutopurgeDisabled(): bool
+            {
+                return false;
+            }
 
             protected function post(string $endpoint, string $body): bool
             {
@@ -257,6 +267,11 @@ class KinstaInvalidatorsTest extends WP_UnitTestCase
             /** @var array<int, array<string, mixed>> */
             public array $failures = [];
 
+            protected function isAutopurgeDisabled(): bool
+            {
+                return false;
+            }
+
             protected function logPurgeFailure(string $endpoint, int $status, int $errno, string $error): void
             {
                 $this->failures[] = ['endpoint' => $endpoint, 'status' => $status, 'errno' => $errno];
@@ -268,5 +283,28 @@ class KinstaInvalidatorsTest extends WP_UnitTestCase
         $this->assertFalse($result);
         $this->assertNotEmpty($invalidator->failures, 'a failed purge is logged so it can be noticed');
         $this->assertNotSame(200, $invalidator->failures[0]['status']);
+    }
+
+    public function test_clear_returns_false_when_autopurge_is_disabled(): void
+    {
+        $invalidator = new class extends KinstaCacheInvalidator
+        {
+            public bool $posted = false;
+
+            protected function isAutopurgeDisabled(): bool
+            {
+                return true;
+            }
+
+            protected function post(string $endpoint, string $body): bool
+            {
+                $this->posted = true;
+
+                return true;
+            }
+        };
+
+        $this->assertFalse($invalidator->clear($this->urls, ['post:1']));
+        $this->assertFalse($invalidator->posted);
     }
 }
